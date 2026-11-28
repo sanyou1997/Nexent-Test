@@ -62,7 +62,7 @@ def ask(data: AskIn, db: Session = Depends(get_db), user: User = Depends(get_cur
     weak = result["mode"] in ("refused", "empty")
 
     gen = None
-    if provider.llm_available("qa"):
+    if provider.llm_available("qa", user.id):
         gen = provider.chat([{"role": "user", "content": _agent_query(data.question, hits, weak)}],
                             scene="qa", user_id=user.id)
     if gen and len(gen.strip()) >= _MIN_LLM_ANSWER_LEN:
@@ -106,7 +106,7 @@ def ask_stream(data: AskIn, db: Session = Depends(get_db), user: User = Depends(
     result = retrieve.retrieve(db, question) if question else {"mode": "empty", "hits": []}
     hits = result["hits"]
     weak = result["mode"] in ("refused", "empty")
-    cfg = nx.load_settings()
+    cfg = nx.settings_for_user(user.id)      # 部门租户模式：问答会话记在本部门租户
     agent = (cfg.get("scene_agents") or {}).get("law_qa", "")
     use_agent = bool(question) and nx.is_ready(cfg) and bool(agent)
     refused = weak and not use_agent
@@ -127,7 +127,8 @@ def ask_stream(data: AskIn, db: Session = Depends(get_db), user: User = Depends(
         payload = {"agent_name": agent, "final_answer_mode": "delta", "query": _agent_query(question, hits, weak),
                    "meta_data": {"source": "ctas", "ctas_user": uname, "action": "law_qa"}}
         meta = {"agent_name": agent, "agent_display_name": "党纪法规问答", "trial_id": None,
-                "title": f"法规问答：{question}"[:60], "with_context": False}
+                "title": f"法规问答：{question}"[:60], "with_context": False,
+                "tenant_ref": cfg.get("tenant_ref", nx.PLATFORM)}
         state = {"cid": None, "answer": ""}
         t0 = time.time()
         async for chunk in _relay(cfg, payload, state, uid, uname, meta):

@@ -1,10 +1,14 @@
-"""账号管理：账号归属部门（租户）+ 岗位角色。部门决定可见模块与数据范围，角色决定模块内可办理的操作。"""
+"""账号管理：账号归属部门（租户）+ 角色。
+
+- 平台管理员只能在系统管理部门（只做平台管理，看不到各部门数据）；
+- 业务人员只能在业务部门（监督检查室 / 审查调查室），只看得到本部门上传的数据。
+"""
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from app import audit
 from app.database import get_db
-from app.deps import require_roles, ROLE_NAMES
+from app.deps import require_roles, ROLE_NAMES, LEGACY_ROLE_NAMES
 from app.models import Department, User
 from app.schemas import UserCreate
 from app.security import hash_password
@@ -31,9 +35,16 @@ def _dept(db: Session, dept_id: int | None) -> Department:
     return d
 
 
+def _check_pair(role: str, d: Department) -> None:
+    if role == "admin" and not d.is_system:
+        raise HTTPException(400, "平台管理员只能归属系统管理部门（管理员看不到各部门数据）")
+    if role != "admin" and d.is_system:
+        raise HTTPException(400, "业务人员须归属业务部门，系统管理部门只放平台管理员")
+
+
 def _out(u: User, names: dict[int, str]) -> dict:
     return {"id": u.id, "username": u.username, "real_name": u.real_name,
-            "role": u.role, "role_name": ROLE_NAMES.get(u.role, u.role),
+            "role": u.role, "role_name": ROLE_NAMES.get(u.role) or LEGACY_ROLE_NAMES.get(u.role, u.role),
             "dept_id": u.dept_id, "dept_name": names.get(u.dept_id or 0, ""),
             "is_active": u.is_active,
             "created_at": u.created_at.strftime("%Y-%m-%d") if u.created_at else ""}
@@ -62,6 +73,7 @@ def create_user(data: UserCreate, db: Session = Depends(get_db), user: User = De
     if db.query(User).filter(User.username == data.username).first():
         raise HTTPException(400, "用户名已存在")
     d = _dept(db, data.dept_id)
+    _check_pair(data.role, d)
     u = User(username=data.username, password_hash=hash_password(data.password),
              real_name=data.real_name, role=data.role, dept_id=d.id)
     db.add(u)
@@ -87,6 +99,8 @@ def update_user(uid: int, data: UserUpdate, db: Session = Depends(get_db),
         target.role = data.role
     if data.dept_id is not None:
         target.dept_id = _dept(db, data.dept_id).id
+    if data.role is not None or data.dept_id is not None:
+        _check_pair(target.role, _dept(db, target.dept_id))
     if data.real_name is not None:
         target.real_name = data.real_name.strip()[:50]
     db.commit()

@@ -1,5 +1,8 @@
 """纪检监察业务辅助平台 · 全模块功能检查（在容器内、对一次性克隆库运行；不触碰业务库）。
 
+v3 工具化平台：部门数据用演示部门（审查调查室，账号 scdc）检查，系统管理用平台管理员；
+业务办理模块（信访 / 线索 / 案件 / 党风 / 巡察 / 预警督办 / 廉政档案）只检查已下线。
+
 用法：由 scripts/run_checks.sh 调用（自动克隆 ctas → ctas_check、拷入 testdata、跑完删除克隆库）。
 直接运行时 DATABASE_URL 必须指向非 ctas 的库，否则拒绝执行。
 
@@ -60,110 +63,47 @@ def up(c, path, rel, H, data=None, timeout=None):
 
 
 with TestClient(app) as c:
-    creds = {u[3]: (u[0], u[1]) for u in USERS}
+    creds = {u[0]: u[1] for u in USERS}
 
-    def login(role):
-        u, p = creds[role]
-        r = c.post("/api/auth/login", json={"username": u, "password": p})
+    def login(username):
+        r = c.post("/api/auth/login", json={"username": username, "password": creds[username]})
         r.raise_for_status()
         return {"Authorization": "Bearer " + r.json()["access_token"]}
 
-    A = login("admin")
-    ROLE = {r: login(r) for r in ("xinfang", "banan", "shenli") if r in creds}
-    H = ROLE.get("shenli", A)
+    A = login("admin")              # 平台管理员：系统管理、平台共享内容
+    U = login("scdc")               # 演示部门（审查调查室）：各工具的部门数据
+    H = U
+    _tl = c.get("/api/trials?per_page=50", headers=U).json()
+    TID = next((t["id"] for t in (_tl.get("items") or []) if t.get("status") in ("已报告", "审理中", "已定稿")),
+               ((_tl.get("items") or [{}])[0]).get("id") or 0)
 
     # ================= 工作台 =================
     def f_wb():
         out = []
-        for role, h in [("admin", A), *ROLE.items()]:
+        for name, h in (("平台管理员", A), ("审查调查室", U)):
             d = c.get("/api/workbench", headers=h).json()
-            secs = d.get("sections") or []
-            out.append(f"{role}:{len(secs)}区/{sum(s.get('total', 0) for s in secs)}项")
+            tools = d.get("tools") or []
+            out.append(f"{name}：工具 {len(tools)} 个 / 本部门数据 {sum(t.get('total', 0) for t in tools)} 条 / 审理待办 {d['totals']['pending']}")
         return "可用", "；".join(out)
-    run("工作台", "按角色待办", f_wb)
+    run("工作台", "本部门工具数据 + 审理待办", f_wb)
 
-    def f_screen():
-        r = c.get("/api/stats", headers=A)
-        return grade(ok(r), False), f"驾驶舱统计 {r.status_code}"
-    run("工作台", "领导驾驶舱（大屏）", f_screen)
-
-    # ================= 信访受理 =================
-    def f_pet_parse():
-        r1 = up(c, "/api/petitions/parse", "07_信访材料/检举控告信_打印件.pdf", A)
-        r2 = up(c, "/api/petitions/parse", "07_信访材料/检举控告信_手写件.jpg", A)
-        t1, t2 = (r1.json().get("text", "") if ok(r1) else ""), (r2.json().get("text", "") if ok(r2) else "")
-        return grade(len(t1) > 80 and len(t2) > 40, len(t1) > 80 or len(t2) > 40), \
-            f"打印件 PDF {len(t1)} 字（{r1.json().get('engine', '') if ok(r1) else r1.status_code}）；手写件 {len(t2)} 字"
-    run("信访受理", "材料识别（PDF / 手写图片）", f_pet_parse)
-
-    PID = {}
-
-    def f_pet_flow():
-        txt = (TD / "07_信访材料/来访登记情况说明.txt").read_text(encoding="utf-8", errors="ignore")
-        r = c.post("/api/petitions", headers=A, json={"content": txt, "petitioner": "张某", "channel": "来访", "petitioner_type": "实名",
-                                                      "contact": "138****0000"})
-        if not ok(r):
-            return "不可用", f"登记失败 {r.status_code} {r.text[:100]}"
-        pid = PID["id"] = r.json()["id"]
-        steps = []
-        for p, body in (("classify", {}), ("check-duplicate", {}), ("screen", {"decision": "受理", "reason": "属于受理范围"})):
-            rr = c.post(f"/api/petitions/{pid}/{p}", headers=A, json=body)
-            steps.append(f"{p}:{rr.status_code}")
-        d = c.get(f"/api/petitions/{pid}", headers=A)
-        bad = [s for s in steps if not s.endswith(":200")]
-        return grade(not bad and ok(d), ok(d)), "；".join(steps) + f"；详情 {d.status_code}"
-    run("信访受理", "登记 → 分类 / 查重 / 受理甄别", f_pet_flow)
-
-    def f_pet_ai():
-        pid = PID.get("id")
-        if not pid:
-            return "不可用", "无登记件"
-        r = c.post(f"/api/petitions/{pid}/extract", headers=A, json={})
-        s = c.post(f"/api/petitions/{pid}/summarize", headers=A, json={})
-        el = r.json().get("elements") if ok(r) else None
-        mode = (s.json().get("summary_mode") or s.json().get("mode")) if ok(s) else s.status_code
-        g = c.post(f"/api/petitions/{pid}/suggest", headers=A, json={})
-        return grade(ok(r) and bool(el) and ok(s) and mode == "llm" and ok(g), ok(r) and ok(s)), \
-            f"要素抽取 {r.status_code}（{len(el or {})} 项）；摘要 {s.status_code}（模式 {mode}）；分办建议 {g.status_code}"
-    run("信访受理", "要素抽取 + 摘要 + 分办建议", f_pet_ai, ai=True)
-
-    def f_pet_misc():
-        a, b, e = c.get("/api/petitions?per_page=5", headers=A), c.get("/api/petitions/stats", headers=A), c.get("/api/petitions/export", headers=A)
-        return grade(ok(a) and ok(b) and ok(e)), f"列表 {a.json().get('total') if ok(a) else a.status_code} 件；统计 {b.status_code}；导出 {e.status_code}"
-    run("信访受理", "清单 / 统计 / 导出", f_pet_misc)
-
-    # ================= 线索研判 / 案件管理 =================
-    def f_clue():
-        lst = c.get("/api/clue?per_page=50", headers=A).json()
-        items = lst.get("items") or []
-        rank = c.get("/api/clue/rank?limit=5", headers=A)
-        prof = c.get(f"/api/clue/{items[0]['id']}", headers=A) if items else None
-        return grade(bool(items) and ok(rank) and prof is not None and ok(prof)), \
-            f"线索 {lst.get('total', len(items))} 条；风险排行 {rank.status_code}；画像 {prof.status_code if prof else '—'}"
-    run("线索研判", "风险评分 / 画像", f_clue)
-
-    def f_cases():
-        lst = c.get("/api/cases?per_page=20", headers=A).json()
-        items = lst.get("items") or []
-        cid = items[0]["id"] if items else 0
-        parts = [c.get(p, headers=A).status_code for p in
-                 ("/api/cases/stats", f"/api/cases/{cid}", f"/api/cases/{cid}/timeline", f"/api/cases/{cid}/interrogations", "/api/cases/export")]
-        return grade(bool(items) and all(200 <= x < 300 for x in parts)), f"案件 {lst.get('total')} 件；统计/详情/轨迹/讯问/导出 {parts}"
-    run("案件管理", "台账 / 详情 / 轨迹 / 讯问 / 导出", f_cases)
+    def f_retired():
+        paths = ("/api/petitions", "/api/clue", "/api/cases", "/api/conduct", "/api/inspections", "/api/integrity/list",
+                 "/api/stats", "/api/data-intake/overview", "/api/alerts/hub", "/api/alerts/scan")
+        codes = {p: (c.post(p, headers=A) if p.endswith("scan") else c.get(p, headers=A)).status_code for p in paths}
+        bad = {k: v for k, v in codes.items() if v not in (404, 405)}
+        return grade(not bad, False), f"{len(paths) - len(bad)}/{len(paths)} 个业务接口已下线{('；仍可访问 ' + str(bad)) if bad else ''}"
+    run("工作台", "业务办理模块已下线", f_retired)
 
     def f_ctx():
-        cid = (c.get("/api/cases?per_page=1", headers=A).json().get("items") or [{}])[0].get("id")
-        pid = PID.get("id") or (c.get("/api/petitions?per_page=1", headers=A).json().get("items") or [{}])[0].get("id")
-        out = []
-        for kind, sid in (("case", cid), ("petition", pid), ("trial", 1)):
-            r = c.get(f"/api/nexent/context/{kind}/{sid}", headers=A)
-            out.append((ok(r) and (r.json().get("chars") or 0) > 100, f"{kind}:{r.json().get('chars') if ok(r) else r.status_code}字"))
-        return grade(all(x[0] for x in out)), "上下文 " + "；".join(x[1] for x in out)
-    run("案件管理", "AI 研判上下文（审理 / 线索案件 / 信访）", f_ctx)
+        r = c.get(f"/api/nexent/context/trial/{TID}", headers=U)
+        n = r.json().get("chars") if ok(r) else 0
+        return grade(ok(r) and (n or 0) > 100), f"审理事项上下文 {n if ok(r) else r.status_code} 字"
+    run("审理台账", "AI 协审上下文", f_ctx)
 
     # ================= 审理 =================
     def f_trial():
-        tid = 2
+        tid = TID
         steps = []
         for path in ("summarize", "evidence-check", "procedure-check", "sentencing-ref"):
             r = c.post(f"/api/trials/{tid}/{path}", headers=H, json={})
@@ -190,7 +130,7 @@ with TestClient(app) as c:
         ck = c.get("/api/trial-materials/checklist", headers=H).json()
         items = ck.get("required") if isinstance(ck, dict) else ck
         cat = (ck.get("categories") or ["审查调查报告"])[0] if isinstance(ck, dict) else "审查调查报告"
-        r = c.post("/api/trial-materials", headers=H, json={"trial_id": 2, "category": cat, "name": "功能检查-材料"})
+        r = c.post("/api/trial-materials", headers=H, json={"trial_id": TID, "category": cat, "name": "功能检查-材料"})
         if not ok(r):
             return "不可用", f"登记材料失败 {r.status_code} {r.text[:100]}"
         mid = r.json().get("id")
@@ -198,36 +138,25 @@ with TestClient(app) as c:
         if not ok(r2):
             return "部分可用", f"清单 {len(items or [])} 项；材料 OCR {r2.status_code} {r2.text[:120]}"
         n = r2.json().get("ocr_chars") or 0
-        comp = c.post("/api/trial-materials/completeness", headers=H, json={"trial_id": 2})
+        comp = c.post("/api/trial-materials/completeness", headers=H, json={"trial_id": TID})
         return grade(ok(r2) and n > 50 and ok(comp), ok(r2)), f"清单 {len(items or [])} 项；材料 OCR {r2.status_code}，{n} 字；完整度 {comp.status_code}"
     run("送审材料", "登记 + 材料 OCR + 完整度", f_mat)
 
-    # ================= 党风政风 / 巡察 =================
-    def f_conduct():
-        a, s = c.get("/api/conduct", headers=A), c.get("/api/conduct/stats", headers=A)
-        return grade(ok(a) and ok(s)), f"台账 {a.json().get('total', len(a.json().get('items', []))) if ok(a) else a.status_code}；统计 {s.status_code}"
-    run("党风政风", "台账 / 统计", f_conduct)
-
-    def f_insp():
-        a, s, cp = c.get("/api/inspections", headers=A), c.get("/api/inspections/stats", headers=A), c.get("/api/inspections/common-problems", headers=A)
-        return grade(ok(a) and ok(s) and ok(cp)), f"巡察 {a.json().get('total', '—') if ok(a) else a.status_code}；统计 {s.status_code}；共性问题 {cp.status_code}"
-    run("巡察整改", "台账 / 统计 / 共性问题", f_insp)
-
-    # ================= 监督预警 =================
+    # ================= 数据分析（部门数据） =================
     DS = {}
 
     def f_datasets():
         out, good = [], 0
         for fname, expect in [("公职人员名册.xlsx", 8), ("惠民补贴发放明细.xlsx", 8), ("房产登记信息.xlsx", 6), ("工商登记_法人及股东.xlsx", 5)]:
             f = TD / "08_监督模型数据集" / fname
-            r = c.post(f"/api/datasets/upload?name={urllib.parse.quote('检查-' + fname)}&note=TestData", headers=A,
+            r = c.post(f"/api/datasets/upload?name={urllib.parse.quote('检查-' + fname)}&note=TestData", headers=U,
                        files={"file": (fname, f.read_bytes(), "application/octet-stream")})
             rows = r.json().get("row_count") if ok(r) else None
             DS[fname] = r.json() if ok(r) else {}
             good += rows == expect
             out.append(f"{fname.split('.')[0]} {rows}/{expect}")
         return grade(good == 4, good > 0), "；".join(out)
-    run("监督模型", "数据集接入（4 张表）", f_datasets)
+    run("数据碰撞", "数据集接入（4 张表）", f_datasets)
 
     MODEL = {}
 
@@ -235,57 +164,46 @@ with TestClient(app) as c:
         a, b = DS.get("公职人员名册.xlsx", {}), DS.get("惠民补贴发放明细.xlsx", {})
         if not a.get("id") or not b.get("id"):
             return "不可用", "数据集未接入"
-        r = c.post("/api/supervise/models/build", headers=A, json={
+        r = c.post("/api/supervise/models/build", headers=U, json={
             "name": "检查-公职人员违规领取惠民补贴", "dataset_a": a["id"], "dataset_b": b["id"],
             "join_key_a": "身份证号", "join_key_b": "身份证号", "rule": "intersection", "severity": "高"})
         if not ok(r):
             return "不可用", f"建模失败 {r.status_code} {r.text[:120]}"
         key = MODEL["key"] = r.json()["key"]
-        run_ = c.post(f"/api/supervise/models/{key}/run", headers=A, json={})
+        run_ = c.post(f"/api/supervise/models/{key}/run", headers=U, json={})
         hits = run_.json().get("total_hits") if ok(run_) else run_.text[:80]
         made = run_.json().get("upserted") if ok(run_) else None
-        return grade(hits == 5 and (made or 0) > 0, ok(run_)), f"名册∩补贴 命中 {hits}（期望 5）；写入预警中枢 {made} 条"
-    run("监督模型", "零代码碰撞建模 → 运行 → 生成预警", f_model)
+        return grade(hits == 5 and (made or 0) > 0, ok(run_)), f"名册∩补贴 命中 {hits}（期望 5）；写入命中清单 {made} 条"
+    run("数据碰撞", "零代码碰撞建模 → 运行 → 命中", f_model)
 
-    def f_alerts():
-        sc = c.post("/api/alerts/scan", headers=A, json={})
-        lst = c.get("/api/alerts", headers=A)
-        hub, st = c.get("/api/alerts/hub", headers=A), c.get("/api/alerts/stats", headers=A)
-        body = lst.json() if ok(lst) else None
-        n = (len(body) if isinstance(body, list) else body.get("total")) if ok(lst) else lst.status_code
-        return grade(ok(sc) and ok(lst) and ok(hub) and ok(st)), f"扫描 {sc.status_code}；预警 {n} 条；中枢 {hub.status_code}；统计 {st.status_code}"
-    run("预警中枢", "扫描 / 列表 / 中枢 / 统计", f_alerts)
+    def f_hits():
+        key = MODEL.get("key", "")
+        lst = c.get(f"/api/alerts?model_key={key}", headers=U)
+        hits = lst.json() if ok(lst) else []
+        fb = c.post(f"/api/alerts/{hits[0]['id']}/feedback", headers=U, json={"verdict": "属实"}) if hits else None
+        st = c.get("/api/alerts/feedback/stats", headers=U)
+        return grade(ok(lst) and len(hits) == 5 and fb is not None and ok(fb) and ok(st)), \
+            f"命中清单 {len(hits)} 条；反馈 {fb.status_code if fb else '—'}；误报统计 {st.status_code}"
+    run("数据碰撞", "命中清单 / 误报反馈", f_hits)
 
     def f_bank():
         out, good = [], 0
         cases = [("工商银行_个人流水_2024.xlsx", 26), ("招商银行_个人流水_2024.csv", 10), ("建设银行_对公流水_多行抬头.xlsx", 9),
                  ("农业银行_流水_GBK编码.csv", 8), ("邮政储蓄银行_流水_收支两列.xlsx", 9)]
         for fname, expect in cases:
-            r = up(c, "/api/bank/parse", f"02_银行流水/{fname}", A)
+            r = up(c, "/api/bank/parse", f"02_银行流水/{fname}", U)
             rows = (r.json().get("qc") or {}).get("parsed_rows") if ok(r) else None
             good += rows == expect
             out.append(f"{fname[:4]} {rows}/{expect}")
-        r = up(c, "/api/bank/parse", "02_银行流水/农商行_非标表头_需人工映射.xlsx", A)
+        r = up(c, "/api/bank/parse", "02_银行流水/农商行_非标表头_需人工映射.xlsx", U)
         pend = r.json().get("pending") if ok(r) else None
         out.append(f"农商行待映射 {pend}")
-        pr = up(c, "/api/bank/parse", "02_银行流水/工商银行_个人流水_2024.xlsx", A).json()
-        cf = up(c, "/api/bank/confirm", "02_银行流水/工商银行_个人流水_2024.xlsx", A,
+        pr = up(c, "/api/bank/parse", "02_银行流水/工商银行_个人流水_2024.xlsx", U).json()
+        cf = up(c, "/api/bank/confirm", "02_银行流水/工商银行_个人流水_2024.xlsx", U,
                 data={"mapping": json.dumps(pr.get("suggested") or {}, ensure_ascii=False), "header_row": str(pr.get("header_row") or 0)})
         out.append(f"入库 {cf.status_code}{'' if ok(cf) else ' ' + cf.text[:100]}")
         return grade(good == len(cases) and ok(cf), good > 0), "；".join(out)
     run("资金分析", "6 家银行流水解析 + 入库分析", f_bank)
-
-    def f_integrity():
-        lst = c.get("/api/integrity/list", headers=A)
-        people = lst.json() if ok(lst) else []
-        people = people.get("items", people) if isinstance(people, dict) else people
-        if not people:
-            return "部分可用", f"画像人员 0（列表 {lst.status_code}）"
-        name = people[0].get("name") or people[0].get("person")
-        q = urllib.parse.quote(name)
-        parts = [c.get(f"/api/integrity/{q}/{p}", headers=A).status_code for p in ("portrait", "archive", "graph", "supervision")]
-        return grade(all(200 <= x < 300 for x in parts) and len(people) > 2, True), f"画像人员 {len(people)} 人；{name}：画像/档案/关系图/监督 {parts}"
-    run("廉政档案", "人员画像 / 档案 / 关系图", f_integrity)
 
     # ================= 材料与文书 =================
     def f_ocr():
@@ -310,13 +228,13 @@ with TestClient(app) as c:
     run("谈话录音", "音频转写（mp3 / wav）", f_asr)
 
     def f_minutes():
-        r = up(c, "/api/transcripts/upload", "06_录音转录/谈话录音_片段2.mp3", A, data={"lang": "zh", "speaker_count": "0"})
+        r = up(c, "/api/transcripts/upload", "06_录音转录/谈话录音_片段2.mp3", U, data={"lang": "zh", "speaker_count": "0"})
         if not ok(r):
             return "不可用", f"上传 {r.status_code} {r.text[:80]}"
         tid = r.json()["id"]
-        d = c.get(f"/api/transcripts/{tid}", headers=A).json()
-        m = c.post(f"/api/transcripts/{tid}/minutes", headers=A)
-        mm = c.get(f"/api/transcripts/{tid}/minutes", headers=A).json() if ok(m) else {}
+        d = c.get(f"/api/transcripts/{tid}", headers=U).json()
+        m = c.post(f"/api/transcripts/{tid}/minutes", headers=U)
+        mm = c.get(f"/api/transcripts/{tid}/minutes", headers=U).json() if ok(m) else {}
         status = mm.get("minutes_status") or mm.get("status")
         body = json.dumps(mm.get("minutes") or mm, ensure_ascii=False)
         return grade(d.get("status") == "完成" and status == "完成" and len(body) > 100, d.get("status") == "完成"), \
@@ -324,15 +242,15 @@ with TestClient(app) as c:
     run("谈话录音", "转写任务 + 会议纪要", f_minutes, ai=True)
 
     def f_archive():
-        r = up(c, "/api/archives/ingest", "09_档案数字化/归档文书_扫描件_3页.pdf", A,
+        r = up(c, "/api/archives/ingest", "09_档案数字化/归档文书_扫描件_3页.pdf", U,
                data={"title": "检查-归档扫描件", "source": "功能检查", "category": "文书档案", "secret_level": "内部", "retention": "30年"})
         n = len(r.json().get("ocr_text", "")) if ok(r) else 0
-        lst = c.get("/api/archives", headers=A)
+        lst = c.get("/api/archives", headers=U)
         return grade(ok(r) and n > 50 and ok(lst), ok(r)), f"入库 {r.status_code}（{r.json().get('archive_no') if ok(r) else r.text[:60]}，OCR {n} 字）；列表 {lst.status_code}"
     run("档案数字化", "扫描件 OCR 入库", f_archive)
 
     def f_tpl():
-        r = up(c, "/api/documents/templates/upload", "04_文书模板/初步核实情况报告_模板.docx", A, data={"name": "检查-初核报告模板", "doc_type": "初核报告"})
+        r = up(c, "/api/documents/templates/upload", "04_文书模板/初步核实情况报告_模板.docx", U, data={"name": "检查-初核报告模板", "doc_type": "初核报告"})
         if not ok(r):
             return "不可用", f"上传 {r.status_code} {r.text[:100]}"
         tid, fields = r.json().get("id"), [x["key"] for x in r.json().get("fields", [])]
@@ -340,12 +258,12 @@ with TestClient(app) as c:
                   "核查组成员": "王某、刘某", "基本情况": "赵某，男，1978年生，某镇农业服务中心主任。",
                   "核实情况": "经核实，赵某在2024年惠农补贴发放中虚报种植面积，套取补贴资金9.2万元。",
                   "初核意见": "建议予以立案审查调查。"}
-        g = c.post("/api/documents/generate", headers=A, json={"template_id": tid, "case_name": "功能检查",
+        g = c.post("/api/documents/generate", headers=U, json={"template_id": tid, "case_name": "功能检查",
                                                               "fields": {k: sample.get(k, f"{k}内容") for k in fields}})
         mode = g.json().get("mode") if ok(g) else g.text[:80]
         if ok(g) and g.json().get("llm_rejected"):
             mode = f"{mode}（润色改动了事实要素 {g.json().get('llm_missing_fields')}，已按事实保全弃用）"
-        lst = c.get("/api/documents", headers=A)
+        lst = c.get("/api/documents", headers=U)
         docs = lst.json() if ok(lst) else []
         docs = docs.get("items", []) if isinstance(docs, dict) else docs
         srcs = sorted({d.get("source") or "" for d in docs})
@@ -366,6 +284,131 @@ with TestClient(app) as c:
         out.append(f"条款引用 {len(cite)} 项")
         return grade(len(items) >= 5 and len(ph) >= 2 and len(cite) >= 2, len(items) > 0), "；".join(out)
     run("文书校验", "错别字 / 占位符 / 条款引用", f_verify)
+
+    def f_standardize():
+        """公文规范化工作台：导入不规范素材 → 要素识别 → 规范修正 → GB/T 9704 版式 Word → 修改说明 → 存入文书库。"""
+        import io as _io
+        import re as _re
+        from docx import Document as _Docx
+        from docx.oxml.ns import qn as _qn
+        out, bad = [], []
+        r = up(c, "/api/verify/standardize/import", "05_待校验文书/公文素材_通知_格式不规范.docx", U)
+        if not ok(r):
+            return "不可用", f"导入 {r.status_code} {r.text[:120]}"
+        j = r.json()
+        blocks = j["blocks"]
+        roles = {b["role"] for b in blocks}
+        need = {"title", "recipient", "h1", "h2", "attachment", "signature", "date", "note", "cc", "imprint", "table"}
+        if need - roles:
+            bad.append(f"未识别要素 {sorted(need - roles)}")
+        texts = {b["role"]: b["text"] for b in blocks}
+        expect = {"title": "关于开展2026年度廉洁文化建设“进机关”活动的通知",
+                  "recipient": "各派驻纪检监察组，委机关各部门：", "date": "2026年11月27日",
+                  "cc": "抄送：市委办公室，市政府办公室。"}
+        for k, v in expect.items():
+            if texts.get(k) != v:
+                bad.append(f"{k}={texts.get(k)!r}")
+        alltext = "\n".join(b["text"] for b in blocks)
+        for want in ("一、总体要求", "（一）开展廉洁教育", "截至2026年12月31日", "1.逐项登记活动开展情况",
+                     "附件：1.活动安排表", "必须及时处置", "日常监督……"):
+            if want not in alltext:
+                bad.append(f"缺「{want}」")
+        out.append(f"识别 {len(blocks)} 段 / 要素 {len(roles)} 类；规范修正 {sum(x['count'] for x in j['fix_summary'])} 处；"
+                   f"得分 {j['score_before']} → {j['check']['score']}；原稿排版问题 {len(j['style_issues'])} 项")
+        if j["check"]["score"] <= j["score_before"] or not j["style_issues"]:
+            bad.append("规范化后得分未提升或未检出原稿排版问题")
+        # 改要素类型后按新类型重新规范
+        bi = next(i for i, b in enumerate(blocks) if b["role"] == "body")
+        b2 = [dict(b) for b in blocks]
+        b2[bi] = dict(b2[bi], role="h3", text="1、测试三级标题", renorm=True)
+        r = c.post("/api/verify/standardize/check", headers=U, json={"blocks": b2})
+        if not ok(r) or r.json()["blocks"][bi]["text"] != "1.测试三级标题":
+            bad.append(f"改类型重新规范失败 {r.status_code}")
+        # 版式 Word：红头 + 加盖印章编排
+        opts = {"layout": "redhead", "org_mark": "中共测试市纪律检查委员会文件", "doc_no": "测纪发〔2026〕12号",
+                "seal": True, "fonts": "gb2312", "page_number": True}
+        r = c.post("/api/verify/standardize/export", headers=U, json={"blocks": blocks, "options": opts})
+        if not ok(r):
+            return "不可用", f"导出 {r.status_code} {r.text[:120]}"
+        d = _Docx(_io.BytesIO(r.content))
+        sec = d.sections[0]
+        mm = [round(v / 36000) for v in (sec.page_width, sec.page_height, sec.top_margin, sec.bottom_margin,
+                                         sec.left_margin, sec.right_margin)]
+        if mm != [210, 297, 37, 35, 28, 26]:
+            bad.append(f"页面 {mm}")
+        grid = sec._sectPr.find(_qn("w:docGrid"))
+        if grid is None or grid.get(_qn("w:linePitch")) != "579":
+            bad.append("文档网格不是每页 22 行")
+        ps = [p for p in d.paragraphs if p.text.strip()]
+        org = ps[0]
+        if org.text != opts["org_mark"] or str(org.runs[0].font.color.rgb) != "FF0000":
+            bad.append("发文机关标志不是红色")
+        title = next(p for p in ps if p.text.startswith("关于"))
+        tf = title.runs[0]._element.rPr.rFonts.get(_qn("w:eastAsia"))
+        if tf != "方正小标宋简体" or title.runs[0].font.size.pt != 22 or title.alignment != 1:
+            bad.append(f"标题 {tf} {title.runs[0].font.size}")
+        h1 = next(p for p in ps if p.text.startswith("一、"))
+        if h1.runs[0]._element.rPr.rFonts.get(_qn("w:eastAsia")) != "黑体":
+            bad.append("一级标题不是黑体")
+        h2 = next(p for p in ps if p.text.startswith("（一）"))
+        if h2.runs[0]._element.rPr.rFonts.get(_qn("w:eastAsia")) != "楷体_GB2312" or len(h2.runs) < 2:
+            bad.append("二级标题不是楷体或段中标题未拆分")
+        body = next(p for p in ps if p.text.startswith("为深入"))
+        ind = body._p.pPr.find(_qn("w:ind"))
+        if ind is None or ind.get(_qn("w:firstLineChars")) != "200" or body.paragraph_format.line_spacing.pt != 28.95:
+            bad.append("正文不是首行缩进 2 字 / 固定行距 28.95 磅")
+        date = next(p for p in ps if p.text == "2026年11月27日")
+        if date._p.pPr.find(_qn("w:ind")).get(_qn("w:rightChars")) != "400":
+            bad.append("加盖印章时成文日期不是右空四字")
+        footer_xml = sec.footer._element.xml
+        if "PAGE" not in footer_xml or "— " not in "".join(p.text for p in sec.footer.paragraphs):
+            bad.append("页码缺失")
+        if not d.tables or len(d.tables) < 2:
+            bad.append("表格或版记缺失")
+        out.append(f"Word：A4 页边距 {mm[2:]}mm、22 行网格、红头、标题 / 层次字体、落款、页码、版记 {'通过' if not bad else '有问题'}")
+        r = c.post("/api/verify/standardize/export", headers=U,
+                   json={"blocks": blocks, "options": {"layout": "body", "seal": False}, "kind": "report",
+                         "source": j["source"], "score_before": j["score_before"]})
+        if not ok(r) or "公文规范化处理说明" not in "".join(p.text for p in _Docx(_io.BytesIO(r.content)).paragraphs):
+            bad.append(f"修改说明 {r.status_code}")
+        # 粘贴文本 + 存入文书库 + 文书库导出（同一版式引擎）
+        r = c.post("/api/verify/standardize/import", headers=U,
+                   data={"text": "关于报送2026年工作总结的通知\n各室:\n请于12月5日前报送.\n测试市纪委\n2026.12.01"})
+        if not ok(r):
+            bad.append(f"粘贴导入 {r.status_code}")
+        else:
+            pj = r.json()
+            sv = c.post("/api/verify/standardize/save", headers=U, json={"blocks": pj["blocks"], "options": {}})
+            ex = c.get(f"/api/documents/{sv.json().get('id')}/docx", headers=U) if ok(sv) else None
+            if not (ok(sv) and ex is not None and ok(ex)
+                    and round(_Docx(_io.BytesIO(ex.content)).sections[0].top_margin / 36000) == 37):
+                bad.append("存入文书库 / 文书库导出失败")
+            got = [(b["role"], b["text"]) for b in pj["blocks"]]
+            if got[-2:] != [("signature", "测试市纪委"), ("date", "2026年12月1日")] or got[2][0] != "body":
+                bad.append(f"粘贴文本要素识别 {got}")
+        # 一键修正不得反复叠加省略号，不得改动「全面的分析」等正确用法
+        fx = c.post("/api/verify/fix", headers=U, json={"content": "情况如下……开展全面的分析,认真的研究。"})
+        if not ok(fx) or fx.json()["fixed"] != "情况如下……开展全面的分析，认真的研究。":
+            bad.append(f"一键修正结果 {fx.json().get('fixed') if ok(fx) else fx.status_code}")
+        if bad:
+            out.append("问题：" + "；".join(bad))
+        return grade(not bad, len(bad) <= 2), "；".join(out)
+    run("文书校验", "公文规范化：导入素材 → GB/T 9704 版式 Word", f_standardize)
+
+    def f_proofread():
+        blocks = [{"kind": "p", "role": "title", "text": "关于给予张某某党内警告处份的决定"},
+                  {"kind": "p", "role": "body", "text": "经查，张某某违反中央八项规定精神，在接待工作中超标准安排公务接待，造成不良影响。"},
+                  {"kind": "p", "role": "body", "text": "希望全体党员干部引以为戒，再接再励，坚决防止类似问题发生。"}]
+        r = c.post("/api/verify/standardize/proofread", headers=U, json={"blocks": blocks})
+        if not ok(r):
+            return "不可用", f"{r.status_code} {r.text[:120]}"
+        j = r.json()
+        if not j.get("ok"):
+            return "部分可用", f"智能体不可用：{j.get('note')}"
+        pairs = [f"{s['before']}→{s['after']}" for s in j["suggestions"]]
+        hit = sum(1 for s in j["suggestions"] if "处分" in s["after"] or "再接再厉" in s["after"])
+        return grade(hit >= 2, hit >= 1), f"建议 {len(pairs)} 条：{'；'.join(pairs[:4])}；{j.get('note')}"
+    run("文书校验", "智能校对（文书审查智能体，锚定建议）", f_proofread, ai=True)
 
     # ================= 知识与智能 =================
     def f_nexent():
@@ -418,9 +461,9 @@ with TestClient(app) as c:
     run("法规库", "重启不覆盖法规库（界面修改保留）", f_regs_restart)
 
     def f_hist():
-        lst = c.get("/api/historical-reports", headers=A)
-        s = c.post("/api/historical-reports/search", headers=A, json={"q": "违规发放津贴补贴", "top_k": 5})
-        dims = c.get("/api/historical-reports/stats/dimensions", headers=A)
+        lst = c.get("/api/historical-reports", headers=U)
+        s = c.post("/api/historical-reports/search", headers=U, json={"q": "违规发放津贴补贴", "top_k": 5})
+        dims = c.get("/api/historical-reports/stats/dimensions", headers=U)
         hits = len(s.json().get("hits") or []) if ok(s) else 0
         return grade(ok(lst) and hits > 0 and ok(dims)), f"报告 {lst.json().get('total') if ok(lst) else lst.status_code} 份；类案检索命中 {hits}；维度统计 {dims.status_code}"
     run("历史报告库", "列表 / 类案检索 / 统计", f_hist)
@@ -428,12 +471,12 @@ with TestClient(app) as c:
     # ================= 系统管理 =================
     def f_sys():
         parts = {p: c.get(p, headers=A).status_code for p in
-                 ("/api/data-intake/overview", "/api/audit", "/api/audit/verify", "/api/users", "/api/system/runtime",
+                 ("/api/audit", "/api/audit/verify", "/api/users", "/api/departments", "/api/system/runtime",
                   "/api/system/llm-mode", "/api/nexent/settings", "/api/recognition/status", "/api/recognition/settings")}
         bad = {k: v for k, v in parts.items() if not 200 <= v < 300}
         chain = c.get("/api/audit/verify", headers=A).json()
         return grade(not bad), f"{len(parts) - len(bad)}/{len(parts)} 接口正常{('；异常 ' + str(bad)) if bad else ''}；审计链校验 {chain.get('ok', chain.get('valid'))}"
-    run("系统管理", "数据接入 / 审计 / 用户 / Nexent / 识别服务", f_sys)
+    run("系统管理", "审计 / 用户 / 部门 / Nexent / 识别服务", f_sys)
 
     def f_recog():
         out = []

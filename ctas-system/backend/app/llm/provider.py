@@ -20,9 +20,9 @@ from app.models import LLMCall
 _DEFAULT_TIMEOUT = {"extract": 180, "writing": 300, "review": 300, "law_qa": 300, "minutes": 300, "analysis": 600}
 
 
-def llm_available(scene: str = "writing") -> bool:
-    """Nexent 已接入、该场景已指定智能体即视为可用（实际成败以调用结果为准）。"""
-    cfg = nx.load_settings()
+def llm_available(scene: str = "writing", user_id=None) -> bool:
+    """Nexent 已接入（部门租户模式下为该用户所在部门的租户）、该场景已指定智能体即视为可用（实际成败以调用结果为准）。"""
+    cfg = nx.settings_for_user(user_id) if user_id else nx.load_settings()
     return nx.is_ready(cfg) and bool((cfg.get("scene_agents") or {}).get(nx.scene_of(scene) if scene not in nx.SCENES else scene))
 
 
@@ -67,13 +67,14 @@ def _record(user_id, scene, agent, ok, t0, conversation_id=None, note=""):
 
 def chat(messages: list[dict], json_mode: bool = False, scene: str = "qa",
          user_id=None, timeout: int | None = None) -> str | None:
-    """返回最终答案文本；None 表示不可用或失败，调用方走降级路径。"""
+    """返回最终答案文本；None 表示不可用或失败，调用方走降级路径。
+    部门租户模式下走 user_id 所在部门的 Nexent 租户（材料原文只进本部门租户）；user_id 为空视为系统任务，走平台租户。"""
     t0 = time.time()
     key = nx.scene_of(scene) if scene not in nx.SCENES else scene
-    cfg = nx.load_settings()
+    cfg = nx.settings_for_user(user_id)
     agent = (cfg.get("scene_agents") or {}).get(key, "")
     if not nx.is_ready(cfg):
-        _record(user_id, scene, agent, False, t0, note="Nexent 未接入或已停用")
+        _record(user_id, scene, agent, False, t0, note=cfg.get("not_ready_reason") or "Nexent 未接入或已停用")
         return None
     if not agent:
         _record(user_id, scene, "", False, t0, note=f"场景「{nx.SCENES[key][0]}」未指定智能体")

@@ -2,13 +2,8 @@ import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import { Button, Result } from 'antd'
 import { AuthProvider, useAuth } from './auth'
 import Login from './pages/Login'
-import Dashboard from './pages/Dashboard'
 import QA from './pages/QA'
-import Petitions from './pages/Petitions'
-import Cases from './pages/Cases'
 import Trials from './pages/Trials'
-import Conduct from './pages/Conduct'
-import Inspections from './pages/Inspections'
 import Documents from './pages/Documents'
 import Regulations from './pages/Regulations'
 import Audit from './pages/Audit'
@@ -18,11 +13,7 @@ import Bank from './pages/Bank'
 import Verify from './pages/Verify'
 import Ocr from './pages/Ocr'
 import Supervise from './pages/Supervise'
-import Alerts from './pages/Alerts'
-import Clue from './pages/Clue'
-import Integrity from './pages/Integrity'
 import Archives from './pages/Archives'
-import DataIntake from './pages/DataIntake'
 import CtasMaterials from './pages/CtasMaterials'
 import HistoricalReports from './pages/HistoricalReports'
 import AgentCenter from './pages/AgentCenter'
@@ -52,28 +43,22 @@ function RequireModule({ mod, children }: { mod: string; children: React.ReactNo
   )
 }
 
-/** 单应用路由：全业务模块 + 审理工作台；导航按角色显示（见 CtasLayout）。 */
+/** 工具化平台：审理辅助（原 CTAS）+ 工具 + 知识与智能 + 系统管理；导航按部门开通的模块显示（见 CtasLayout）。 */
 const ROUTES: [string, React.ReactNode][] = [
   ['workbench', <Workbench />],
-  // 业务办理
-  ['petitions', <Petitions />],
-  ['clue', <Clue />],
-  ['cases', <Cases />],
+  // 审理辅助
   ['trials', <Trials />],
   ['ctas-materials', <CtasMaterials />],
-  ['conduct', <Conduct />],
-  ['inspections', <Inspections />],
-  // 监督预警
-  ['supervise', <Supervise />],
-  ['alerts', <Alerts />],
-  ['bank', <Bank />],
-  ['integrity', <Integrity />],
-  // 材料与文书
+  // 材料处理
   ['ocr', <Ocr />],
   ['transcripts', <Transcripts />],
   ['archives', <Archives />],
+  // 文书工具
   ['documents', <Documents />],
   ['verify', <Verify />],
+  // 数据分析
+  ['bank', <Bank />],
+  ['supervise', <Supervise />],
   // 知识与智能
   ['agents', <AgentCenter />],
   ['qa', <QA />],
@@ -81,19 +66,27 @@ const ROUTES: [string, React.ReactNode][] = [
   ['historical-reports', <HistoricalReports />],
   // 系统管理
   ['departments', <Departments />],
-  ['data-intake', <DataIntake />],
   ['audit', <Audit />],
   ['users', <Users />],
   ['nexent-settings', <NexentSettings />],
   ['recognition-settings', <RecognitionSettings />],
 ]
 
-/** 已并入其它工作面的旧地址 */
+/** 已下线的业务办理模块与旧地址：统一回到工作台 */
 const REDIRECTS: [string, string][] = [
   ['dashboard', '/workbench'],
   ['ctas-dashboard', '/workbench'],
-  ['assistant', '/agents'],     // 办公通用助手 → Nexent 智能体中心
-  ['education', '/agents'],     // 廉洁教育智能体 → Nexent 智能体中心
+  ['screen', '/workbench'],
+  ['assistant', '/agents'],
+  ['education', '/agents'],
+  ['petitions', '/workbench'],
+  ['clue', '/workbench'],
+  ['cases', '/workbench'],
+  ['conduct', '/workbench'],
+  ['inspections', '/workbench'],
+  ['alerts', '/supervise'],
+  ['integrity', '/workbench'],
+  ['data-intake', '/workbench'],
 ]
 
 export default function App() {
@@ -101,8 +94,6 @@ export default function App() {
     <AuthProvider>
       <Routes>
         <Route path="/login" element={<Login />} />
-        {/* 大屏展示模式：原深色驾驶舱，独立全屏，不进日常导航 */}
-        <Route path="/screen" element={<Guard><div className="app-content" style={{ height: '100vh', overflow: 'auto' }}><Dashboard /></div></Guard>} />
         <Route path="/" element={<Guard><CtasLayout /></Guard>}>
           <Route index element={<Navigate to="/workbench" replace />} />
           {ROUTES.map(([path, el]) => <Route key={path} path={path} element={<RequireModule mod={path}>{el}</RequireModule>} />)}

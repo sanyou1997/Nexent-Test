@@ -19,6 +19,8 @@ interface Tpl {
   id: number; name: string; doc_type: string; template: string
   fields: { key: string; label: string; placeholder: string }[]
   source?: string; field_rules?: Record<string, FieldRule>; pinned?: boolean; doc_count?: number
+  /** 平台模板（各部门只读，可复制为本部门模板）；false = 本部门模板 */
+  shared?: boolean
 }
 interface Version { version_no: number; note: string; created_at: string; content: string; source?: string }
 interface Doc {
@@ -27,7 +29,7 @@ interface Doc {
   created_at: string; versions: Version[]; mode?: string; warnings?: string[]; source?: string
 }
 
-const SOURCE_COLOR: Record<string, string> = { 流程生成: 'blue', 模板生成: 'purple', 智能体生成: 'gold' }
+const SOURCE_COLOR: Record<string, string> = { 流程生成: 'blue', 模板生成: 'purple', 智能体生成: 'gold', 导入规范化: 'cyan' }
 
 /** 逐行对比：标出删除行与新增行（按行集合比对，适合公文这类段落文本） */
 function LineDiff({ before, after }: { before: string; after: string }) {
@@ -320,6 +322,7 @@ export default function Documents() {
       title: '模板名称', dataIndex: 'name', render: (t: string, r: Tpl) => (
         <Space size={4} wrap>
           {r.pinned ? <Tag color="gold">置顶</Tag> : null}
+          {r.shared ? <Tag color="geekblue">平台</Tag> : <Tag color="green">本部门</Tag>}
           <a onClick={() => setTplView(r)}>{t}</a>
         </Space>
       ),
@@ -339,11 +342,16 @@ export default function Documents() {
         <Space wrap>
           <Tooltip title="预览模板全文"><Button size="small" icon={<EyeOutlined />} onClick={() => setTplView(t)} /></Tooltip>
           <Tooltip title="复制模板（在其基础上改造）"><Button size="small" icon={<CopyOutlined />} onClick={() => cloneTpl(t)} /></Tooltip>
-          <Tooltip title={t.pinned ? '取消置顶' : '置顶为常用'}>
-            <Button size="small" type={t.pinned ? 'primary' : 'default'} icon={<PushpinOutlined />} onClick={() => pinTpl(t)} />
-          </Tooltip>
-          <Tooltip title="字段校验配置"><Button size="small" icon={<SettingOutlined />} onClick={() => openRules(t)} /></Tooltip>
-          {user?.role === 'admin' && (
+          {(!t.shared || user?.role === 'admin') && (
+            <>
+              <Tooltip title={t.pinned ? '取消置顶' : '置顶为常用'}>
+                <Button size="small" type={t.pinned ? 'primary' : 'default'} icon={<PushpinOutlined />} onClick={() => pinTpl(t)} />
+              </Tooltip>
+              <Tooltip title="字段校验配置"><Button size="small" icon={<SettingOutlined />} onClick={() => openRules(t)} /></Tooltip>
+            </>
+          )}
+          {/* 平台模板只有平台管理员能删；部门可删本部门模板 */}
+          {(user?.role === 'admin' ? t.shared : !t.shared) && (
             <Popconfirm title="删除该模板？（已生成文书的模板不可删）" onConfirm={async () => {
               try { await api.delete(`/documents/templates/${t.id}`); message.success('已删除'); reloadTpls() }
               catch (e) { message.error(errMsg(e)) }
@@ -374,10 +382,10 @@ export default function Documents() {
                 style={{ width: 220 }} value={search} onChange={(e) => setSearch(e.target.value)} />
               <Select allowClear placeholder="按状态筛选" style={{ width: 140 }}
                 value={statusFilter || undefined} onChange={(v) => setStatusFilter(v || '')}
-                options={[{ value: 'AI初稿', label: 'AI初稿' }, { value: '已定稿', label: '已定稿' }]} />
+                options={[{ value: 'AI初稿', label: 'AI初稿' }, { value: '初稿', label: '初稿' }, { value: '已定稿', label: '已定稿' }]} />
               <Select allowClear placeholder="按来源筛选" style={{ width: 140 }}
                 value={sourceFilter || undefined} onChange={(v) => setSourceFilter(v || '')}
-                options={['流程生成', '模板生成', '智能体生成'].map((x) => ({ value: x, label: x }))} />
+                options={['流程生成', '模板生成', '智能体生成', '导入规范化'].map((x) => ({ value: x, label: x }))} />
               <Typography.Text type="secondary">共 {filtered.length} 份</Typography.Text>
             </Space>
           </Card>
@@ -429,10 +437,10 @@ export default function Documents() {
               options={tpls.map((t) => ({ value: t.id, label: `${t.name}（${t.doc_type} · ${t.fields.length}字段）` }))} />
           </Form.Item>
 
-          {/* 案件要素联动：从案管/党风带入，免重复录入、与业务数据一致 */}
-          <Form.Item label="从案件带入（可选）"
-            extra="选择案管案件或党风问题事项，自动填充匹配字段（被审查人 / 单位 / 案由等）">
-            <Select allowClear showSearch placeholder="搜索案件/事项标题、被审查人"
+          {/* 要素联动：从本部门的审理事项带入，免重复录入 */}
+          <Form.Item label="从审理事项带入（可选）"
+            extra="选择本部门的审理事项，自动填充匹配字段（被审查调查人 / 单位 / 问题性质等）">
+            <Select allowClear showSearch placeholder="搜索审理事项标题、被审查调查人"
               filterOption={false}
               onFocus={() => loadCaseSources('')} onSearch={loadCaseSources}
               onChange={applyCase}

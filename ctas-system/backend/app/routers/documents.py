@@ -12,7 +12,7 @@ from app import audit, gongwen
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.llm import provider
-from app.models import User, Document, DocumentTemplate, DocumentVersion, Case, ConductCase
+from app.models import User, Document, DocumentTemplate, DocumentVersion, Trial
 from app.schemas import DocumentGenerateIn, DocumentUpdateIn
 
 router = APIRouter(prefix="/api/documents", tags=["A3 文书生成"])
@@ -114,6 +114,8 @@ def _tpl_out(t: DocumentTemplate, doc_count: int | None = None) -> dict:
         "template": t.template, "fields": t.fields or [],
         "source": t.source or "自定义", "field_rules": t.field_rules or {},
         "pinned": bool(t.pinned),
+        # 平台模板（各部门只读，可「复制」为本部门模板后修改）/ 本部门模板
+        "shared": t.dept_id is None, "owner": "平台模板" if t.dept_id is None else "本部门",
         "doc_count": doc_count if doc_count is not None else -1,
         "created_at": t.created_at.strftime("%Y-%m-%d %H:%M") if t.created_at else "",
     }
@@ -244,7 +246,7 @@ async def upload_template(
     name: str = Form(""),
     doc_type: str = Form("自定义"),
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("admin", "shenli", "banan", "xinfang")),
+    user: User = Depends(get_current_user),
 ):
     """上传自定义模板（.docx 或 .txt），自动解析 {{占位符}} 生成字段清单。"""
     fname = (file.filename or "").lower()
@@ -313,7 +315,7 @@ class TemplateRulesIn(BaseModel):
 
 @router.put("/templates/{tid}/rules")
 def set_template_rules(tid: int, data: TemplateRulesIn, db: Session = Depends(get_db),
-                       user: User = Depends(require_roles("admin", "shenli", "banan"))):
+                       user: User = Depends(get_current_user)):
     """配置模板字段校验规则（必填/类型/长度）；auto=true 时按字段名智能重推。"""
     tpl = db.get(DocumentTemplate, tid)
     if not tpl:
@@ -395,54 +397,37 @@ def pin_template(tid: int, db: Session = Depends(get_db),
     return {"id": tpl.id, "pinned": bool(tpl.pinned)}
 
 
-# ---------------- 案件要素联动：从案管/党风带入 ----------------
+# ---------------- 案件要素联动：从本部门的审理事项带入 ----------------
 @router.get("/case-sources")
 def case_sources(q: str = "", db: Session = Depends(get_db),
                  user: User = Depends(get_current_user)):
-    """可带入的案件要素来源清单（案管案件 + 党风政风问题事项）。"""
-    out = []
-    cq = db.query(Case)
+    """可带入的案件要素来源清单：本部门的审理事项（业务办理模块下线后，案管 / 党风来源不再提供）。"""
+    tq = db.query(Trial)
     if q:
         like = f"%{q}%"
-        cq = cq.filter((Case.title.like(like)) | (Case.subject.like(like)) | (Case.code.like(like)))
-    for c in cq.order_by(Case.id.desc()).limit(50).all():
-        out.append({"case_type": "case", "id": c.id, "code": c.code or "",
-                    "title": c.title or "", "subject": c.subject or "",
-                    "unit": c.unit or "", "category": "案管线索",
-                    "status": c.status or ""})
-    hq = db.query(ConductCase)
-    if q:
-        like = f"%{q}%"
-        hq = hq.filter((ConductCase.title.like(like)) | (ConductCase.subject.like(like)) |
-                       (ConductCase.code.like(like)))
-    for h in hq.order_by(ConductCase.id.desc()).limit(50).all():
-        out.append({"case_type": "conduct", "id": h.id, "code": h.code or "",
-                    "title": h.title or "", "subject": h.subject or "",
-                    "unit": h.unit or "", "category": h.category or "",
-                    "status": h.status or ""})
-    return out
+        tq = tq.filter((Trial.title.like(like)) | (Trial.subject.like(like)) | (Trial.unit.like(like)))
+    return [{"case_type": "trial", "id": t.id, "code": f"审理#{t.id}", "title": t.title or "",
+             "subject": t.subject or "", "unit": t.unit or "", "category": t.problem_type or "审理事项",
+             "status": t.status or ""} for t in tq.order_by(Trial.id.desc()).limit(50).all()]
 
 
 @router.get("/case-sources/{case_type}/{case_id}/fields")
 def case_source_fields(case_type: str, case_id: int, template_id: int = 0,
                        db: Session = Depends(get_db),
                        user: User = Depends(get_current_user)):
-    """按模板字段把案件要素映射为可带入的填写值（别名匹配，未命中返回空）。"""
-    if case_type == "case":
-        obj = db.get(Case, case_id)
-    elif case_type == "conduct":
-        obj = db.get(ConductCase, case_id)
-    else:
-        raise HTTPException(400, "case_type 仅支持 case / conduct")
+    """按模板字段把审理事项要素映射为可带入的填写值（别名匹配，未命中返回空）。"""
+    if case_type != "trial":
+        raise HTTPException(400, "case_type 仅支持 trial（审理事项）")
+    obj = db.get(Trial, case_id)
     if not obj:
-        raise HTTPException(404, "案件/事项不存在")
+        raise HTTPException(404, "审理事项不存在")
     canonical = {
         "subject": getattr(obj, "subject", "") or "",
         "unit": getattr(obj, "unit", "") or "",
         "title": getattr(obj, "title", "") or "",
-        "code": getattr(obj, "code", "") or "",
+        "code": f"审理#{obj.id}",
         "source": getattr(obj, "source", "") or "",
-        "category": getattr(obj, "category", "") or "",
+        "category": getattr(obj, "problem_type", "") or "",
         "status": getattr(obj, "status", "") or "",
         "created_at": obj.created_at.strftime("%Y-%m-%d") if getattr(obj, "created_at", None) else "",
     }
@@ -628,7 +613,7 @@ def update_doc(did: int, data: DocumentUpdateIn, db: Session = Depends(get_db),
 
 @router.post("/{did}/confirm")
 def confirm_doc(did: int, db: Session = Depends(get_db),
-                 user: User = Depends(require_roles("shenli", "admin"))):
+                 user: User = Depends(get_current_user)):
     """定稿须审理室/管理员确认 —— 责任链：AI初稿 → 承办人修改 → 审理确认。"""
     d = db.get(Document, did)
     if not d:

@@ -1393,7 +1393,7 @@ def gen_report(tid: int, data: TrialReport, db: Session = Depends(get_db),
 
 @router.post("/{tid}/confirm")
 def confirm_trial(tid: int, data: TrialConfirm, db: Session = Depends(get_db),
-                  user: User = Depends(require_roles("shenli", "admin"))):
+                  user: User = Depends(get_current_user)):
     """审理定稿确认（责任链末端）：须审理室/管理员确认，并记录集体审议结论。"""
     t = db.get(Trial, tid)
     if not t:
@@ -1527,7 +1527,7 @@ def return_trial(tid: int, data: TrialReturn, db: Session = Depends(get_db),
 
 @router.post("/{tid}/execute")
 def execute_trial(tid: int, data: TrialExecuteIn, db: Session = Depends(get_db),
-                  user: User = Depends(require_roles("shenli", "admin"))):
+                  user: User = Depends(get_current_user)):
     """处分决定宣布执行（结构化）：须已定稿；宣布人/范围/送达/签收逐项记录；
     处分决定作出后 1 个月内宣布执行，逾期在 warnings 中如实提示。"""
     t = db.get(Trial, tid)
@@ -1573,7 +1573,7 @@ def execute_trial(tid: int, data: TrialExecuteIn, db: Session = Depends(get_db),
 
 @router.post("/{tid}/decision")
 def gen_decision(tid: int, data: DecisionCreate, db: Session = Depends(get_db),
-                 user: User = Depends(require_roles("shenli", "admin"))):
+                 user: User = Depends(get_current_user)):
     """生成《党纪处分决定书》初稿：须已定稿；裁量与程序事项（处分档次/文号/
     批准机关/日期）由人工填写，系统不预设；缺项以〔待填〕标注。"""
     t = db.get(Trial, tid)
@@ -1675,7 +1675,7 @@ def update_execution_items(tid: int, data: ExecutionItemIn, db: Session = Depend
 
 @router.post("/{tid}/execution-close")
 def close_execution(tid: int, db: Session = Depends(get_db),
-                    user: User = Depends(require_roles("shenli", "admin"))):
+                    user: User = Depends(get_current_user)):
     """回证报结：存在未落实标准项时不得报结（缺项不报结，系统不代人工放行）。"""
     t = db.get(Trial, tid)
     if not t:
@@ -1743,7 +1743,7 @@ def _build_execution_report(t: "Trial", case=None) -> str:
 
 @router.post("/{tid}/execution-report")
 def gen_execution_report(tid: int, db: Session = Depends(get_db),
-                         user: User = Depends(require_roles("shenli", "admin"))):
+                         user: User = Depends(get_current_user)):
     """生成《党纪处分决定执行情况报告》（执行回证）并入库；须已报结。"""
     t = db.get(Trial, tid)
     if not t:

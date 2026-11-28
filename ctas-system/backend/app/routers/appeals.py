@@ -87,7 +87,7 @@ def _appeal_out(db: Session, a: Appeal) -> dict:
         "id": a.id, "code": a.code,
         "trial_id": a.trial_id, "trial_title": t.title if t else "",
         "case_id": a.case_id,
-        "case_code": c.code if c else "", "case_subject": c.subject if c else (t.case_subject if t else ""),
+        "case_code": c.code if c else "", "case_subject": c.subject if c else (t.subject if t else ""),
         "appellant": a.appellant, "appellant_unit": a.appellant_unit,
         "reason": a.reason, "source": a.source,
         "appeal_at": a.appeal_at.strftime("%Y-%m-%d %H:%M") if a.appeal_at else "",
@@ -154,12 +154,12 @@ class AppealFinalize(BaseModel):
 
 
 def _next_code(db: Session) -> str:
-    # 编号全平台唯一：跨部门取当年最大号递增（不能按本部门可见记录计数，否则各部门会发出相同编号）
+    # 编号部门内唯一（库表唯一键为 部门 + 编号）：只在本部门已有编号上递增，
+    # 不跨部门取号——全局取号会让各部门从号段跳变推知其他部门的申诉数量
     year = datetime.utcnow().year
     prefix = f"申{year}-"
     seq = 0
-    for (code,) in (db.query(Appeal.code).filter(Appeal.code.like(prefix + "%"))
-                    .execution_options(**tenancy.BYPASS).all()):
+    for (code,) in db.query(Appeal.code).filter(Appeal.code.like(prefix + "%")).all():
         tail = (code or "")[len(prefix):]
         if tail.isdigit():
             seq = max(seq, int(tail))
@@ -228,9 +228,8 @@ def list_appeals(status: str = "", q: str = "", overdue: bool = False,
 @router.get("/reviewers")
 def list_reviewers(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """复查承办人候选（已登录即可查，供前端指派下拉；回避由后端校验）。"""
-    q = db.query(User).filter(User.is_active.is_(True))
-    if user.role != "admin":   # 复查承办人限本部门账号
-        q = q.filter(User.dept_id == user.dept_id)
+    # 复查承办人限本部门账号（部门之间完全隔离）
+    q = db.query(User).filter(User.is_active.is_(True), User.dept_id == user.dept_id)
     return [{"id": u.id, "name": u.real_name or u.username, "role": u.role} for u in q.all()]
 
 
@@ -360,7 +359,7 @@ def assign_appeal(aid: int, data: AppealAssign, db: Session = Depends(get_db),
 
 @router.post("/{aid}/conclude")
 def conclude_appeal(aid: int, data: AppealConclude, db: Session = Depends(get_db),
-                    user: User = Depends(require_roles("shenli", "admin"))):
+                    user: User = Depends(get_current_user)):
     """复查结论（须审理室/管理员）：维持 / 变更 / 撤销，并生成复查决定书初稿。"""
     a = db.get(Appeal, aid)
     if not a:

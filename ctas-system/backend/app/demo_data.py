@@ -2,7 +2,8 @@
 
 数据来源（scripts/export_demo_fixtures.py 导出，随代码版本化）：
 - fixtures/regulations.json：法规库（2026-11-26 按共产党员网 / 新华网 / 人民网官方全文逐条核对；现行有效 19 部，另有未核实 / 历史文本 / 参考资料 10 部，不参与问答与知识库同步）；
-- fixtures/showcase.json：审理示范案件（李某已执行报结、赵某已报告、王某独立建档）及其送审材料、文书、人员档案。
+- fixtures/showcase.json：审理示范案件（李某已执行报结、赵某已报告、王某独立建档）及其送审材料、文书、人员档案；
+  示范案件与演示数据集归演示部门（审查调查室），其他部门看不到。
 
 启动时由 main.py 调用；只在缺数据时写入，重复启动不会重复导入。全部为虚构演示数据。
 """
@@ -50,6 +51,12 @@ def _python_type(col):
         return col.type.python_type
     except NotImplementedError:
         return object
+
+
+def _demo_dept(db: Session) -> int | None:
+    """演示数据归属部门（审查调查室）；部门未建时为 None，由启动兜底回填到系统管理部门。"""
+    from app.tenancy import DEMO_DEPT, dept_id_by_code
+    return dept_id_by_code(db, DEMO_DEPT)
 
 
 def load_regulations(db: Session, reset: bool = False) -> int:
@@ -102,6 +109,13 @@ def load_showcase(db: Session) -> int:
     if marker and db.scalar(select(func.count(M.Trial.id)).where(M.Trial.title == marker)):
         return 0
 
+    # 示范案件归演示部门（审查调查室）：其他部门看不到
+    demo = _demo_dept(db)
+
+    def own(obj):
+        obj.dept_id = demo
+        return obj
+
     # 用户按用户名映射（夹具里的 created_by 等是来源库的用户 id）
     src_users = {int(k): v for k, v in (data.get("_usernames") or {}).items()}
     by_name = {u.username: u.id for u in db.query(M.User).all()}
@@ -117,7 +131,7 @@ def load_showcase(db: Session) -> int:
         for k in ("owner_id",):
             if k in row:
                 row[k] = uid(row[k])
-        obj = M.Case(**row)
+        obj = own(M.Case(**row))
         db.add(obj); db.flush()
         case_map[c["id"]] = obj.id
 
@@ -126,7 +140,7 @@ def load_showcase(db: Session) -> int:
         row["created_by"] = uid(row.get("created_by"))
         row["confirmed_by"] = uid(row.get("confirmed_by"))
         row["template_id"] = None  # 模板库按种子重建，id 不对应
-        obj = M.Document(**row)
+        obj = own(M.Document(**row))
         db.add(obj); db.flush()
         doc_map[d["id"]] = obj.id
     for v in data.get("document_versions") or []:
@@ -135,7 +149,7 @@ def load_showcase(db: Session) -> int:
         row = {k: val for k, val in _coerce(M.DocumentVersion, v).items() if k != "id"}
         row["document_id"] = doc_map[v["document_id"]]
         row["created_by"] = uid(row.get("created_by"))
-        db.add(M.DocumentVersion(**row))
+        db.add(own(M.DocumentVersion(**row)))
 
     for t in trials:
         row = {k: v for k, v in _coerce(M.Trial, t).items() if k != "id"}
@@ -146,7 +160,7 @@ def load_showcase(db: Session) -> int:
         for k in ("created_by", "confirmed_by", "assignee_id"):
             if k in row and row[k]:
                 row[k] = uid(row[k])
-        obj = M.Trial(**row)
+        obj = own(M.Trial(**row))
         db.add(obj); db.flush()
         trial_map[t["id"]] = obj.id
 
@@ -156,7 +170,7 @@ def load_showcase(db: Session) -> int:
         row["case_id"] = case_map.get(m.get("case_id"))
         row["created_by"] = uid(row.get("created_by"))
         row["file_path"] = ""  # 原件文件不随夹具分发
-        db.add(M.TrialMaterial(**row))
+        db.add(own(M.TrialMaterial(**row)))
 
     for name, model in (("person_relations", M.PersonRelation), ("person_archives", M.PersonArchive),
                         ("integrity_reply_records", M.IntegrityReplyRecord)):
@@ -167,7 +181,7 @@ def load_showcase(db: Session) -> int:
                     row[k] = uid(row[k])
             if "document_id" in row and row["document_id"]:
                 row["document_id"] = doc_map.get(row["document_id"])
-            db.add(model(**row))
+            db.add(own(model(**row)))
     db.commit()
     return len(trials)
 
@@ -185,6 +199,7 @@ def load_datasets(db: Session) -> int:
     if db.scalar(select(func.count(M.Dataset.id))):
         return 0
     from app.routers.datasets import _read_df
+    demo = _demo_dept(db)
     ids = {}
     for fname, name, note in DATASETS:
         p = FIX / "datasets" / fname
@@ -195,14 +210,14 @@ def load_datasets(db: Session) -> int:
         recs = [{cols[i]: ("" if str(r.iloc[i]) == "nan" else str(r.iloc[i]).strip()) for i in range(len(cols))}
                 for _, r in df.iterrows()]
         ds = M.Dataset(name=name, source_filename=fname, columns=cols, row_count=len(recs),
-                       rows_json=json.dumps(recs, ensure_ascii=False), note=note)
+                       rows_json=json.dumps(recs, ensure_ascii=False), note=note, dept_id=demo)
         db.add(ds)
         db.flush()
         ids[fname] = ds.id
     a, b = ids.get("公职人员名册.xlsx"), ids.get("惠民补贴发放明细.xlsx")
     if a and b and not db.scalar(select(func.count(M.SuperviseModel.id)).where(M.SuperviseModel.kind == "user")):
         db.add(M.SuperviseModel(
-            key="user_demo_subsidy", name="公职人员违规领取惠民补贴（示例）", category="碰撞类",
+            key="user_demo_subsidy", name="公职人员违规领取惠民补贴（示例）", category="碰撞类", dept_id=demo,
             description="交集命中（同一对象同时出现在两个数据集）", enabled=True, severity="高",
             builtin=False, kind="user", note="演示：名册 ∩ 补贴明细，按身份证号碰撞，预期命中 5 人",
             config={"dataset_a": a, "dataset_b": b, "join_key_a": "身份证号", "join_key_b": "身份证号",

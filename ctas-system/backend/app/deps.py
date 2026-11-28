@@ -28,7 +28,9 @@ def get_current_user(
     tenancy.check_api_access(request.url.path, user, scope)
     return user
 
-ROLE_NAMES = {"admin": "平台管理员", "xinfang": "信访岗", "banan": "办案岗", "shenli": "审理岗"}  # 岗位角色（部门另设）
+# 角色：平台管理员（系统管理部门，只做平台管理）/ 业务人员（四个业务部门）；旧版岗位名仅用于显示存量账号
+ROLE_NAMES = {"admin": "平台管理员", "staff": "业务人员"}
+LEGACY_ROLE_NAMES = {"xinfang": "业务人员", "banan": "业务人员", "shenli": "业务人员"}
 
 def require_roles(*roles):
     def checker(user: User = Depends(get_current_user)) -> User:

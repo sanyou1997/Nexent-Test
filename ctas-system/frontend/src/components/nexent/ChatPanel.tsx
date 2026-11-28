@@ -35,7 +35,7 @@ export interface ChatPanelProps {
   onConversationsChanged?: () => void
   trialId?: number | null
   trialTitle?: string
-  /** 通用业务对象（审理事项 / 案件线索 / 信访件）；与 trialId 二选一，trialId 为兼容旧用法 */
+  /** 业务对象（审理事项）；与 trialId 二选一，trialId 为兼容旧用法 */
   subject?: Subject | null
   contextDefault?: boolean
   quickPrompts?: string[]
@@ -65,7 +65,7 @@ export default function ChatPanel(props: ChatPanelProps) {
   const [streaming, setStreaming] = useState(false)
   const [input, setInput] = useState('')
   const [withContext, setWithContext] = useState(contextDefault)
-  const [files, setFiles] = useState<{ filename: string; s3_url: string; size: number }[]>([])
+  const [files, setFiles] = useState<{ filename: string; s3_url: string; size: number; ctas_sig?: string }[]>([])
   const [uploading, setUploading] = useState(false)
   const [ctxPreview, setCtxPreview] = useState<{ text: string; chars: number } | null>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -224,6 +224,7 @@ export default function ChatPanel(props: ChatPanelProps) {
         subject_id: subject?.id ?? null,
         with_context: attachCtx,
         attachments: sendFiles.map((f) => f.s3_url),
+        attachment_sigs: sendFiles.map((f) => f.ctas_sig || ''),
       }, applyEvent, ac.signal)
       patchLast((m) => (m.status === 'streaming' ? { ...m, status: 'done' } : m))
     } catch (err: any) {

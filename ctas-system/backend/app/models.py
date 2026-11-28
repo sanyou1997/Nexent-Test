@@ -6,11 +6,13 @@ from app.database import Base
 
 
 # ============================ 部门（租户）与数据归属 ============================
-# 隔离规则见 app/tenancy.py。三种归属方式：
-#   DeptOwned          只对数据范围内的部门可见；
-#   DeptGrantable      同上，另外可经「移交授权」对接收 / 来源部门可见（信访件、案件、审理事项、党风问题）；
-#   DeptOwnedOrShared  dept_id 为空表示平台共享（如内置监督模型），否则同 DeptOwned。
-# 不带这些基类的表（法规库、文书模板、校验规则、历史报告库、审计日志等）全平台共享。
+# 隔离规则见 app/tenancy.py：每个部门只看得到本部门上传的数据及其过程、结果数据。归属方式：
+#   DeptOwned          只对本部门可见（上传的材料、识别 / 转写 / 分析的过程与结果、文书、审计记录…）；
+#   DeptGrantable      旧版「移交授权」记录（信访件、案件、审理事项、党风问题），现与 DeptOwned 相同，只对本部门可见；
+#   DeptOwnedOrShared  dept_id 为空 = 平台共享内容（平台管理员维护的模板、规则、报告语料），各部门只读；
+#                      部门自己新建的同类内容只对本部门可见。
+#   SharedReadOnly     平台共享参考资料（法规库），各部门只读，仅平台管理员可维护。
+# 不带这些基类的表为平台配置（部门、账号等），只有平台管理员的接口会读写。
 
 class DeptOwned:
     dept_id = Column(Integer, index=True, nullable=True)   # 归属部门（新建时自动取经办人部门）
@@ -21,7 +23,19 @@ class DeptGrantable:
 
 
 class DeptOwnedOrShared:
-    dept_id = Column(Integer, index=True, nullable=True)   # 空 = 平台共享
+    dept_id = Column(Integer, index=True, nullable=True)   # 空 = 平台共享（只读）
+
+
+class SharedReadOnly:
+    """平台共享参考资料：部门账号只读（写入在 ORM 层拦截），仅平台管理员与系统任务可写。"""
+
+
+class PlatformMeta(Base):
+    """平台级键值（如部门布局版本），用于只执行一次的数据迁移。"""
+    __tablename__ = "platform_meta"
+    key = Column(String(60), primary_key=True)
+    value = Column(String(200), default="")
+    updated_at = Column(DateTime, default=datetime.utcnow)
 
 
 class Department(Base):
@@ -64,13 +78,13 @@ class User(Base):
     username = Column(String(50), unique=True, index=True, nullable=False)
     password_hash = Column(String(200), nullable=False)
     real_name = Column(String(50), default="")
-    # 角色：admin / xinfang(信访室) / banan(办案人员) / shenli(审理室)
-    role = Column(String(20), default="banan", nullable=False)
+    # 角色：admin 平台管理员 / staff 业务人员（xinfang / banan / shenli 为旧版岗位，升级时并为 staff）
+    role = Column(String(20), default="staff", nullable=False)
     dept_id = Column(Integer, ForeignKey("departments.id"), index=True, nullable=True)  # 所属部门（租户）
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
-class Regulation(Base):
+class Regulation(SharedReadOnly, Base):
     __tablename__ = "regulations"
     id = Column(Integer, primary_key=True)
     title = Column(String(200), nullable=False)
@@ -85,7 +99,7 @@ class Regulation(Base):
     required = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
-class RegulationArticle(Base):
+class RegulationArticle(SharedReadOnly, Base):
     __tablename__ = "regulation_articles"
     id = Column(Integer, primary_key=True)
     regulation_id = Column(Integer, ForeignKey("regulations.id"), index=True)
@@ -147,7 +161,8 @@ class DispositionSuggestion(DeptOwned, Base):
     confirmed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
-class DocumentTemplate(Base):
+class DocumentTemplate(DeptOwnedOrShared, Base):
+    """文书模板：dept_id 为空 = 平台模板（各部门只读，可复制为本部门模板）；部门上传 / 新建的只对本部门可见。"""
     __tablename__ = "document_templates"
     id = Column(Integer, primary_key=True)
     name = Column(String(100), nullable=False)
@@ -186,7 +201,9 @@ class DocumentVersion(DeptOwned, Base):
     created_by = Column(Integer, ForeignKey("users.id"))
     created_at = Column(DateTime, default=datetime.utcnow)
 
-class AuditLog(Base):
+class AuditLog(DeptOwned, Base):
+    """审计链：每条记录归操作人所在部门（部门内的流程轨迹只读本部门记录）；平台管理员的审计页面看全量。
+    dept_id 不参与哈希，补列 / 回填不影响链校验。"""
     __tablename__ = "audit_logs"
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, nullable=True)
@@ -240,17 +257,19 @@ class Transcript(DeptOwned, Base):
     minutes_error = Column(String(300), default="")
 
 
-class KeywordWhitelist(Base):
-    """用户可维护的「受保护关键词」白名单：校对时跳过这些词，避免重复命中领域常用词。"""
+class KeywordWhitelist(DeptOwnedOrShared, Base):
+    """用户可维护的「受保护关键词」白名单：校对时跳过这些词，避免重复命中领域常用词。
+    部门添加的词只对本部门生效（词本身可能是人名、单位名）；平台词表各部门共用。"""
     __tablename__ = "keyword_whitelist"
+    __table_args__ = (Index("uq_keyword_whitelist_dept_keyword", "dept_id", "keyword", unique=True),)
     id = Column(Integer, primary_key=True)
-    keyword = Column(String(50), unique=True, index=True, nullable=False)  # 受保护词（整词匹配）
+    keyword = Column(String(50), index=True, nullable=False)  # 受保护词（整词匹配，部门内唯一）
     note = Column(String(200), default="")        # 备注（如：纪检领域术语）
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class VerifyRule(Base):
+class VerifyRule(DeptOwnedOrShared, Base):
     """文书质检「规则库」：业务可维护的规范表述/敏感词/政治表述/数字金额等校验规则。
 
     - term：字面匹配词，或当 is_regex=True 时的正则表达式（re.IGNORECASE）。
@@ -428,7 +447,7 @@ class Trial(DeptGrantable, Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class HistoricalReport(Base):
+class HistoricalReport(DeptOwnedOrShared, Base):
     """CTAS 历史报告库：批量导入历史审计/审查调查/巡视等报告（Word/PDF），
     自动识别内容并结构化建档，用于类案参考与多维度统计。
 
@@ -474,7 +493,7 @@ class HistoricalReport(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class ReportFinding(Base):
+class ReportFinding(DeptOwnedOrShared, Base):
     """历史报告的问题条目（把报告内「一、二、三」结构拆成可统计的条目）。
 
     为什么要拆条：报告整体只能做「按类型/年度/地区」的粗统计；拆到条目层
@@ -493,7 +512,7 @@ class ReportFinding(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class ReportReference(Base):
+class ReportReference(DeptOwned, Base):
     """历史报告引用留痕：审计人员把某份历史报告（或其问题条目）作为类案参考
     复用时记录，形成「谁、何时、引用了哪条」的审计链；被引次数同时是报告
     参考价值的热度指标（被引越多 = 越值得优先看）。
@@ -508,11 +527,12 @@ class ReportReference(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class ImportBatch(Base):
+class ImportBatch(DeptOwned, Base):
     """批量导入批次留痕：一次导入 = 一个批次，逐文件结果可回溯（哪份成功/重复/失败/待补录）。"""
     __tablename__ = "import_batches"
+    __table_args__ = (Index("uq_import_batches_dept_batch_no", "dept_id", "batch_no", unique=True),)
     id = Column(Integer, primary_key=True)
-    batch_no = Column(String(40), unique=True, index=True, nullable=False)
+    batch_no = Column(String(40), index=True, nullable=False)   # 部门内唯一
     total = Column(Integer, default=0)
     ok = Column(Integer, default=0)
     duplicated = Column(Integer, default=0)
@@ -561,8 +581,9 @@ class Appeal(DeptOwned, Base):
     流程：登记 → 受理/不予受理/暂缓受理 →（受理）指定复查承办人（原承办人回避）→ 复查结论（维持/变更/撤销）
     → 生成复查决定书 → 送达备案；对复查决定不服可再申诉（二级终结）。申诉期间原处分决定不停止执行。"""
     __tablename__ = "appeals"
+    __table_args__ = (Index("uq_appeals_dept_code", "dept_id", "code", unique=True),)
     id = Column(Integer, primary_key=True)
-    code = Column(String(30), unique=True, index=True)          # 申诉编号（申YYYY-XXXX）
+    code = Column(String(30), index=True)          # 申诉编号（申YYYY-XXXX，部门内唯一）
     trial_id = Column(Integer, ForeignKey("trials.id"), index=True)   # 原处分决定（原审理事项）
     case_id = Column(Integer, ForeignKey("cases.id"), index=True, nullable=True)
     appellant = Column(String(80), default="")                  # 申诉人（被处分人）
@@ -657,7 +678,7 @@ class InspectionFinding(DeptOwned, Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class SuperviseModel(DeptOwnedOrShared, Base):
+class SuperviseModel(DeptOwned, Base):
     """大数据监督模型工厂：内置监督模型的启用/阈值配置（每条 = 一个可启停的"模型"）。
 
     检测器逻辑在 backend/app/supervise.py 的注册表中按 key 实现；
@@ -819,8 +840,9 @@ class SuperviseDispatch(DeptOwned, Base):
 class Archive(DeptOwned, Base):
     """档案数字化：扫描件 OCR 入库（文书/案件/财务等），支持检索与编目。"""
     __tablename__ = "archives"
+    __table_args__ = (Index("uq_archives_dept_archive_no", "dept_id", "archive_no", unique=True),)
     id = Column(Integer, primary_key=True)
-    archive_no = Column(String(40), unique=True, index=True, nullable=False)  # 档号
+    archive_no = Column(String(40), index=True, nullable=False)  # 档号（部门内唯一）
     title = Column(String(200), default="")
     source = Column(String(100), default="")        # 来源 / 移交单位
     category = Column(String(50), default="文书档案")  # 文书档案/案件档案/财务档案/其他
@@ -844,12 +866,13 @@ class Archive(DeptOwned, Base):
 class NexentConversation(DeptOwned, Base):
     """CTAS 发起的 Nexent 智能体会话台账。
 
-    CTAS 以「全系统共用一个 Nexent API Key」接入北向接口，Nexent 侧所有会话都记在同一账号下；
-    因此由 CTAS 自己登记「哪个 CTAS 用户、在哪个审理事项里、用哪个智能体」发起了哪条会话，
+    共享租户模式下 Nexent 侧所有会话都记在同一账号下，部门租户模式下记在各部门自己的租户里；
+    CTAS 自己登记「哪个 CTAS 用户、在哪个租户、用哪个智能体」发起了哪条会话，
     据此做会话归属隔离（每人只能看到/续聊/停止自己的会话）与审计留痕。
     """
     __tablename__ = "nexent_conversations"
     id = Column(Integer, primary_key=True)
+    nexent_tenant = Column(String(40), default="")   # 会话所在 Nexent 租户：空 = 平台租户；dept:<部门 id> = 部门租户
     nexent_conversation_id = Column(Integer, index=True, nullable=False)  # Nexent 会话 ID
     user_id = Column(Integer, ForeignKey("users.id"), index=True)
     username = Column(String(50), default="")

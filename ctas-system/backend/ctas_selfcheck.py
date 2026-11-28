@@ -69,8 +69,9 @@ def check(name, cond, detail=""):
 def main():
     with TestClient(app) as client:
         # ---------- 登录 ----------
-        r = client.post("/api/auth/login", json={"username": "shenli", "password": "Sl@123456"})
-        check("C0 登录 shenli", r.status_code == 200, r.text[:200])
+        # 示范案件归演示部门（审查调查室）；部门之间数据隔离，须用该部门账号检查
+        r = client.post("/api/auth/login", json={"username": "scdc", "password": "Sc@123456"})
+        check("C0 登录 scdc（审查调查室）", r.status_code == 200, r.text[:200])
         if r.status_code != 200:
             return finish()
         H = {"Authorization": f"Bearer {r.json()['access_token']}"}
@@ -262,8 +263,10 @@ def main():
 
         # ============ D 组：存量演示 trial 批量回归（真实数据） ============
         db = SessionLocal()
+        # 只回归检查账号所在部门的存量事项（部门之间数据隔离：其他部门的事项对本账号就是不存在）
+        me_dept = client.get("/api/auth/me", headers=H).json().get("dept_id")
         existing = db.query(Trial).filter(
-            Trial.id.notin_([ta["id"], tb["id"], tc["id"]])).all()
+            Trial.id.notin_([ta["id"], tb["id"], tc["id"]]), Trial.dept_id == me_dept).all()
         snap = [(e.id, e.subject, bool(e.interview_at),
                  e.problem_type or ((db.get(Case, e.case_id).problem_type) if e.case_id else ""))
                 for e in existing]

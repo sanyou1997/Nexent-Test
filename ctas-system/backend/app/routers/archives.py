@@ -76,10 +76,10 @@ def _gen_no(db: Session) -> str:
     """
     today = _dt.utcnow().strftime("%Y%m%d")
     prefix = f"DA{today}"
+    # 档号部门内唯一（库表唯一键为 部门 + 档号）：只在本部门号段上递增，不跨部门取号
     row = (db.query(Archive.archive_no)
            .filter(Archive.archive_no.like(prefix + "%"))
            .order_by(Archive.archive_no.desc())
-           .execution_options(tenancy_bypass=True)   # 档号全平台唯一：跨部门取最大号
            .first())
     seq = 1
     if row and row[0]:

@@ -4,16 +4,16 @@ import { Form, Input, Button, message } from 'antd'
 import { LockOutlined, UserOutlined, SafetyCertificateOutlined, CloudServerOutlined, DatabaseOutlined } from '@ant-design/icons'
 import { api, errMsg } from '../api/client'
 import { useAuth } from '../auth'
-import { IS_CTAS, APP_TITLE, APP_SUBTITLE } from '../appMode'
+import { APP_TITLE, APP_SUBTITLE } from '../appMode'
 
-const allAccounts = [
-  ['admin', 'Admin@123', '管理员'],
-  ['xinfang', 'Xf@123456', '信访室'],
-  ['banan', 'Ba@123456', '办案人员'],
-  ['shenli', 'Sl@123456', '审理室'],
+// 演示账号（与 backend/app/seed.py 一致）：每个部门一个账号，部门之间数据完全隔离
+const demoAccounts = [
+  ['admin', 'Admin@123', '平台管理员'],
+  ['jc1', 'Jc1@123456', '第一监督检查室'],
+  ['jc2', 'Jc2@123456', '第二监督检查室'],
+  ['jc3', 'Jc3@123456', '第三监督检查室'],
+  ['scdc', 'Sc@123456', '审查调查室'],
 ]
-// CTAS 审理辅助系统只列审理域相关账号
-const demoAccounts = IS_CTAS ? allAccounts.filter(([u]) => ['admin', 'shenli'].includes(u)) : allAccounts
 
 // 背景粒子（确定性分布，避免每次渲染抖动）
 const PARTICLES = [
@@ -100,17 +100,8 @@ export default function Login() {
           </div>
 
           <p className="login-motto">
-            {IS_CTAS ? (
-              <>
-                以信息化手段汇聚送审材料、辅助阅卷取证、把准量纪档次，<br />
-                减轻审理环节重复性事务负担，提升案件审理规范化、智能化水平。
-              </>
-            ) : (
-              <>
-                以信息化手段赋能监督检查与审查调查，<br />
-                减轻重复性事务负担，提升执纪执法规范化、智能化水平。
-              </>
-            )}
+            以信息化工具赋能监督检查与审查调查，<br />
+            减轻重复性事务负担，提升执纪执法规范化、智能化水平。
           </p>
 
           <ul className="login-corevals">
@@ -185,8 +176,9 @@ export default function Login() {
             <div className="login-declare">
               <div className="login-declare-title">系统性质声明</div>
               <div className="login-declare-body">
-                本系统为纪检监察工作<b>辅助应用系统</b>，非业务办理系统，<b>不具备业务流转效力</b>；
-                用于减轻信访分类、材料 OCR、录音转译、数据清洗、审理报告与法规比对、公文格式校对等重复性工作。
+                本系统为纪检监察工作<b>工具平台</b>，非业务办理系统，<b>不具备业务流转效力</b>；
+                提供材料识别、录音转写、档案数字化、文书起草与校验、资金流水分析、数据碰撞、法规问答等工具与审理辅助。
+                <b>部门之间数据完全隔离</b>，各部门只看得到本部门上传的数据及其处理结果。
                 所有输出<b>须经工作人员核实并按程序审批</b>后使用。
               </div>
             </div>

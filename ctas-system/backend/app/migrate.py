@@ -303,12 +303,18 @@ _DEPT_UNIQUE = [
     ("person_archives", "person", "uq_person_archives_dept_person"),
     ("alerts", "fingerprint", "uq_alerts_dept_fingerprint"),
     ("alert_feedback", "fingerprint", "uq_alert_feedback_dept_fingerprint"),
+    # v3 部门严格隔离：编号 / 词条只在部门内唯一（全局唯一会让「已存在」提示泄露其他部门的数据，
+    # 全局取号也会暴露其他部门的数量）
+    ("keyword_whitelist", "keyword", "uq_keyword_whitelist_dept_keyword"),
+    ("import_batches", "batch_no", "uq_import_batches_dept_batch_no"),
+    ("appeals", "code", "uq_appeals_dept_code"),
+    ("archives", "archive_no", "uq_archives_dept_archive_no"),
 ]
 
 
 def migrate_tenancy(engine) -> list:
     """部门（租户）隔离的结构迁移（幂等，SQLite / PostgreSQL 通用）：
-    补 dept_id 列与索引；人员档案、预警指纹由全局唯一改为部门内唯一（各部门各自建档 / 各自预警）。"""
+    补 dept_id 列与索引；人员档案、预警指纹、档号、申诉编号、白名单词条、导入批次号由全局唯一改为部门内唯一。"""
     from app.database import Base
     done = add_missing_columns(engine)
     insp = sa.inspect(engine)

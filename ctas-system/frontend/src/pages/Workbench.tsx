@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Button, Empty, Skeleton, Tag } from 'antd'
 import {
-  ReloadOutlined, RobotOutlined, RightOutlined, MessageOutlined, PlusOutlined, MailOutlined, SolutionOutlined,
-  FileDoneOutlined, AlertOutlined, RadarChartOutlined, RedoOutlined, FileTextOutlined, BookOutlined,
-  FileImageOutlined, AudioOutlined, HistoryOutlined,
+  ReloadOutlined, RobotOutlined, RightOutlined, MessageOutlined, PlusOutlined, FileDoneOutlined, RedoOutlined,
+  FileTextOutlined, FileImageOutlined, AudioOutlined, HistoryOutlined, DatabaseOutlined, BankOutlined,
+  ExperimentOutlined, FileSearchOutlined, QuestionCircleOutlined, LockOutlined,
 } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
@@ -12,26 +12,28 @@ import { NexentConversation, listConversations, useNexentAgents, useNexentStatus
 
 interface Item { id: number | string; title: string; sub: string; tag: string; link: string; due_at: string; overdue: boolean; soon: boolean }
 interface Section { key: string; title: string; route: string; total: number; overdue: number; soon: number; items: Item[]; error?: string }
-interface WB { role: string; sections: Section[]; totals: { pending: number; overdue: number; soon: number } }
+interface Tool { key: string; module: string; label: string; route: string; total: number; recent: { id: number; title: string; status: string; at: string }[] }
+interface WB { role: string; dept_name: string; isolation: string; sections: Section[]; tools: Tool[]; totals: { pending: number; overdue: number; soon: number } }
 
-const ICON: Record<string, React.ReactNode> = {
-  petitions: <MailOutlined />, cases: <SolutionOutlined />, trials: <FileDoneOutlined />,
-  alerts: <AlertOutlined />, rectify: <RadarChartOutlined />, appeals: <RedoOutlined />,
+const SECTION_ICON: Record<string, React.ReactNode> = { trials: <FileDoneOutlined />, appeals: <RedoOutlined /> }
+const TOOL_ICON: Record<string, React.ReactNode> = {
+  transcripts: <AudioOutlined />, archives: <DatabaseOutlined />, documents: <FileTextOutlined />, bank: <BankOutlined />,
+  supervise: <ExperimentOutlined />, 'historical-reports': <HistoryOutlined />,
 }
-const QUICK: Record<string, { t: string; to: string; i: React.ReactNode }[]> = {
-  xinfang: [{ t: '信访受理', to: '/petitions', i: <MailOutlined /> }, { t: '材料识别', to: '/ocr', i: <FileImageOutlined /> }],
-  banan: [{ t: '案件管理', to: '/cases', i: <SolutionOutlined /> }, { t: '预警中枢', to: '/alerts', i: <AlertOutlined /> }, { t: '谈话录音', to: '/transcripts', i: <AudioOutlined /> }],
-  shenli: [{ t: '审理台账', to: '/trials', i: <FileDoneOutlined /> }, { t: '送审材料', to: '/ctas-materials', i: <FileImageOutlined /> }, { t: '历史报告库', to: '/historical-reports', i: <HistoryOutlined /> }],
-  admin: [{ t: '信访受理', to: '/petitions', i: <MailOutlined /> }, { t: '案件管理', to: '/cases', i: <SolutionOutlined /> }, { t: '审理台账', to: '/trials', i: <FileDoneOutlined /> }, { t: '预警中枢', to: '/alerts', i: <AlertOutlined /> }],
-}
-const COMMON = [{ t: '文书库', to: '/documents', i: <FileTextOutlined /> }, { t: '法规库', to: '/regulations', i: <BookOutlined /> }]
+/** 不留存数据、即用即走的工具（识别 / 校验 / 问答） */
+const QUICK = [
+  { t: '材料识别', to: '/ocr', mod: 'ocr', i: <FileImageOutlined /> },
+  { t: '文书校验', to: '/verify', mod: 'verify', i: <FileSearchOutlined /> },
+  { t: '法规问答', to: '/qa', mod: 'qa', i: <QuestionCircleOutlined /> },
+  { t: '送审材料', to: '/ctas-materials', mod: 'ctas-materials', i: <FileDoneOutlined /> },
+]
 
 function greet() {
   const h = new Date().getHours()
   return h < 6 ? '夜深了' : h < 11 ? '上午好' : h < 13 ? '中午好' : h < 18 ? '下午好' : '晚上好'
 }
 
-/** 我的工作台：按角色聚合待办与时限（/api/workbench）+ Nexent 智能体入口。 */
+/** 我的工作台：本部门的审理待办 + 各工具里本部门的数据与最近结果（/api/workbench）+ 智能体入口。 */
 export default function Workbench() {
   const nav = useNavigate()
   const { user, can } = useAuth()
@@ -48,7 +50,7 @@ export default function Workbench() {
   useEffect(() => { load() }, [load])
   useEffect(() => { if (ready) listConversations().then((c) => setConvs(c.slice(0, 4))).catch(() => setConvs([])) }, [ready])
 
-  const role = user?.role || 'admin'
+  const role = user?.role || 'staff'
   const t = wb?.totals
 
   return (
@@ -58,8 +60,8 @@ export default function Workbench() {
           <div className="cx-hello-title">{greet()}，{user?.real_name || user?.username}</div>
           <div className="cx-hello-sub">
             {user?.dept_name ? `${user.dept_name} · ` : ''}{ROLE_NAMES[role] || role} · {new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })}
-            {t && <span style={{ marginLeft: 12 }}>
-              待办 <b>{t.pending}</b> 项
+            {t && t.pending > 0 && <span style={{ marginLeft: 12 }}>
+              审理待办 <b>{t.pending}</b> 项
               {t.overdue ? <span style={{ color: '#b91c1c', marginLeft: 8 }}>已超期 {t.overdue} 项</span> : null}
               {t.soon ? <span style={{ color: '#c2410c', marginLeft: 8 }}>7 日内到期 {t.soon} 项</span> : null}
             </span>}
@@ -68,17 +70,22 @@ export default function Workbench() {
         <div className="cx-page-actions">
           <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>刷新</Button>
           {can('agents') && <Button icon={<RobotOutlined />} onClick={() => nav('/agents')}>智能体中心</Button>}
-          {(role === 'shenli' || role === 'admin') && can('trials') && <Button type="primary" icon={<PlusOutlined />} onClick={() => nav('/trials?create=1')}>新建审理</Button>}
-          {role === 'xinfang' && can('petitions') && <Button type="primary" icon={<PlusOutlined />} onClick={() => nav('/petitions')}>信访登记</Button>}
+          {role !== 'admin' && can('trials') && <Button type="primary" icon={<PlusOutlined />} onClick={() => nav('/trials?create=1')}>新建审理</Button>}
         </div>
       </div>
 
-      <div className="cx-kpis" style={{ gridTemplateColumns: `repeat(${Math.min(Math.max(wb?.sections.length || 3, 2), 6)}, minmax(0, 1fr))` }}>
-        {(wb?.sections || []).map((s) => (
-          <div key={s.key} className={`cx-card cx-kpi ${s.overdue ? 'danger' : s.soon ? 'warn' : ''}`} onClick={() => nav(s.route)}>
-            <div className="cx-kpi-label">{ICON[s.key]}{s.title}</div>
-            <div className="cx-kpi-value">{s.total}<span className="cx-kpi-unit">项</span></div>
-            <div className="cx-kpi-foot">{s.overdue ? `超期 ${s.overdue}` : '无超期'}{s.soon ? ` · 临期 ${s.soon}` : ''}</div>
+      {wb?.isolation && (
+        <div className="cx-card" style={{ padding: '8px 14px', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8, color: '#065f46', background: '#f0fdf4', borderColor: '#bbf7d0' }}>
+          <LockOutlined /><span style={{ fontSize: 13 }}>{wb.isolation}。部门之间数据完全隔离，其他部门看不到本部门的任何数据与处理结果。</span>
+        </div>
+      )}
+
+      <div className="cx-kpis" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
+        {(wb?.tools || []).map((x) => (
+          <div key={x.key} className="cx-card cx-kpi" onClick={() => nav(x.route)}>
+            <div className="cx-kpi-label">{TOOL_ICON[x.module]}{x.label}</div>
+            <div className="cx-kpi-value">{x.total}<span className="cx-kpi-unit">条</span></div>
+            <div className="cx-kpi-foot">{x.recent[0] ? `最近 ${x.recent[0].at.slice(5, 16)}` : '本部门暂无'}</div>
           </div>
         ))}
         {loading && !wb && [1, 2, 3].map((i) => <div key={i} className="cx-card cx-kpi"><Skeleton active paragraph={false} /></div>)}
@@ -89,7 +96,7 @@ export default function Workbench() {
           {(wb?.sections || []).map((s) => (
             <div key={s.key} className="cx-card">
               <div className="cx-card-head">
-                <span>{ICON[s.key]} {s.title}<Tag className="cx-tag-soft" style={{ marginLeft: 8 }}>{s.total}</Tag></span>
+                <span>{SECTION_ICON[s.key]} {s.title}<Tag className="cx-tag-soft" style={{ marginLeft: 8 }}>{s.total}</Tag></span>
                 <button className="cx-link" onClick={() => nav(s.route)}>查看全部 <RightOutlined /></button>
               </div>
               {s.error ? <div className="cx-muted" style={{ padding: '0 14px 14px' }}>加载失败：{s.error}</div>
@@ -107,13 +114,30 @@ export default function Workbench() {
                   ))}
             </div>
           ))}
+
+          <div className="cx-card">
+            <div className="cx-card-head"><span>本部门最近的处理结果</span></div>
+            {(wb?.tools || []).every((x) => !x.recent.length)
+              ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="本部门暂无数据，上传材料后这里会列出处理结果" style={{ padding: '6px 0 14px' }} />
+              : (wb?.tools || []).filter((x) => x.recent.length).map((x) => x.recent.map((r) => (
+                <div key={`${x.key}-${r.id}`} className="cx-todo-item" onClick={() => nav(x.route)}>
+                  <span style={{ color: 'var(--cx-primary)', fontSize: 15 }}>{TOOL_ICON[x.module]}</span>
+                  <div className="cx-todo-main">
+                    <div className="cx-todo-title">{r.title}</div>
+                    <div className="cx-todo-sub"><span>{x.label}</span>{r.at && <span>{r.at}</span>}</div>
+                  </div>
+                  {r.status && <Tag bordered={false}>{r.status}</Tag>}
+                  <RightOutlined style={{ color: '#cbd5e1' }} />
+                </div>
+              )))}
+          </div>
         </div>
 
         <div className="cx-dash-col">
           <div className="cx-card">
             <div className="cx-ai-card-head">
               <div className="t"><RobotOutlined /> Nexent 智能体</div>
-              <div className="s">{ready ? `已连接 · ${status?.agent_count} 个已发布智能体可用` : (status?.error || '正在检测连接…')}</div>
+              <div className="s">{ready ? `已连接 · ${status?.agent_count} 个已发布智能体可用 · 只取本部门数据` : (status?.error || '正在检测连接…')}</div>
             </div>
             {ready ? (
               <>
@@ -129,7 +153,7 @@ export default function Workbench() {
                 ))}
                 {convs.length > 0 && (
                   <>
-                    <div className="cx-card-head" style={{ borderTop: '1px solid var(--cx-border)', fontSize: 13 }}><span>最近会话</span></div>
+                    <div className="cx-card-head" style={{ borderTop: '1px solid var(--cx-border)', fontSize: 13 }}><span>我的最近会话</span></div>
                     {convs.map((c) => (
                       <div key={c.id} className="cx-conv-item" style={{ margin: '0 8px' }}
                         onClick={() => nav(`/agents?agent=${encodeURIComponent(c.agent_name)}&c=${c.conversation_id}`)}>
@@ -154,9 +178,9 @@ export default function Workbench() {
           </div>
 
           <div className="cx-card">
-            <div className="cx-card-head"><span>常用入口</span></div>
+            <div className="cx-card-head"><span>常用工具</span></div>
             <div style={{ padding: '0 8px 10px' }}>
-              {[...(QUICK[role] || QUICK.admin), ...COMMON].map((x) => (
+              {QUICK.filter((x) => can(x.mod)).map((x) => (
                 <div key={x.t} className="cx-mini-agent" onClick={() => nav(x.to)} style={{ padding: '7px 8px', borderRadius: 8 }}>
                   <span style={{ color: 'var(--cx-primary)', fontSize: 15 }}>{x.i}</span>
                   <span style={{ flex: 1, fontSize: 13 }}>{x.t}</span>

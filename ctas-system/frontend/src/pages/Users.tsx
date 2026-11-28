@@ -11,7 +11,8 @@ interface Row {
   dept_id: number | null; dept_name: string; is_active: boolean; created_at: string
 }
 
-const roleOptions = Object.entries(ROLE_NAMES).map(([v, l]) => ({ value: v, label: l }))
+// 平台管理员只能在系统管理部门、业务人员只能在业务部门（后端校验）
+const roleOptions = [{ value: 'staff', label: ROLE_NAMES.staff }, { value: 'admin', label: ROLE_NAMES.admin }]
 
 export default function Users() {
   const nav = useNavigate()
@@ -76,7 +77,7 @@ export default function Users() {
         extra={<Space>
           <Button icon={<ClusterOutlined />} onClick={() => nav('/departments')}>部门与权限</Button>
           <Button type="primary" icon={<UserAddOutlined />} onClick={() => {
-            form.setFieldsValue({ role: 'banan', dept_id: deptFilter }); setCreateOpen(true)
+            form.setFieldsValue({ role: 'staff', dept_id: deptFilter }); setCreateOpen(true)
           }}>新建账号</Button>
         </Space>} />
       <Card>

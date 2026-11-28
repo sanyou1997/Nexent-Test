@@ -22,7 +22,7 @@ GONGWEN_STD = {
     "body_size_pt": 16,  "body_fonts": ("仿宋_GB2312", "仿宋", "方正仿宋"),
     "h1_size_pt": 16,    "h1_fonts": ("黑体", "方正黑体"),
     "h2_size_pt": 16,    "h2_fonts": ("楷体_GB2312", "楷体", "方正楷体"),
-    "line_spacing_pt": 28.9, "first_line_indent_chars": 2,
+    "line_spacing_pt": 28.95, "first_line_indent_chars": 2,
 }
 
 
@@ -94,77 +94,10 @@ def format_document(content: str) -> str:
 
 
 def to_docx(content: str, title_font=None, body_font=None, h_font=None) -> bytes:
-    """导出公文格式 docx（GB/T 9704 简化版，参数全部取自 GONGWEN_STD，与校验共用一套标准）。"""
-    from docx import Document
-    from docx.shared import Pt, Cm
-    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
-
-    S = GONGWEN_STD
-    title_font = title_font or S["title_fonts"][0]
-    body_font = body_font or S["body_fonts"][0]
-    h_font = h_font or S["h1_fonts"][0]
-
-    def styled(p, text, font, size, bold=False, align=None, indent_chars=0.0,
-               right_indent_cm=0.0, line_pt=None):
-        p.alignment = align if align is not None else WD_ALIGN_PARAGRAPH.JUSTIFY
-        if indent_chars:
-            p.paragraph_format.first_line_indent = Pt(size * indent_chars)
-        if right_indent_cm:
-            p.paragraph_format.right_indent = Cm(right_indent_cm)
-        if line_pt:
-            p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-            p.paragraph_format.line_spacing = Pt(line_pt)
-        r = p.add_run(text)
-        r.font.name = "Times New Roman"
-        r._element.rPr.rFonts.set(
-            "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}eastAsia", font)
-        r.font.size = Pt(size)
-        r.font.bold = bold
-        return p
-
-    doc = Document()
-    # A4 + 公文页边距：上3.7 下3.5 左2.8 右2.6（cm）
-    sec = doc.sections[0]
-    sec.page_width, sec.page_height = Cm(21), Cm(29.7)
-    sec.top_margin, sec.bottom_margin = Cm(S["page_top_cm"]), Cm(S["page_bottom_cm"])
-    sec.left_margin, sec.right_margin = Cm(S["page_left_cm"]), Cm(S["page_right_cm"])
-
-    title, org, date, body = split_structure(content)
-
-    # 标题：二号（22pt）小标宋居中
-    if title:
-        for t in title:
-            styled(doc.add_paragraph(), t, title_font, S["title_size_pt"],
-                   align=WD_ALIGN_PARAGRAPH.CENTER)
-        doc.add_paragraph()  # 标题后空行
-
-    for l in body:
-        s = l.strip()
-        if not s:
-            doc.add_paragraph()
-            continue
-        if H1_RE.match(s):
-            styled(doc.add_paragraph(), s, h_font, S["h1_size_pt"], indent_chars=2,
-                   line_pt=S["line_spacing_pt"])
-        elif H2_RE.match(s):
-            styled(doc.add_paragraph(), s, S["h2_fonts"][0], S["h2_size_pt"], bold=True,
-                   indent_chars=2, line_pt=S["line_spacing_pt"])
-        else:
-            styled(doc.add_paragraph(), s, body_font, S["body_size_pt"], indent_chars=2,
-                   line_pt=S["line_spacing_pt"])
-
-    if org or date:
-        doc.add_paragraph()
-        if org:
-            styled(doc.add_paragraph(), org, body_font, S["body_size_pt"],
-                   align=WD_ALIGN_PARAGRAPH.RIGHT, right_indent_cm=0.74, line_pt=S["line_spacing_pt"])
-        if date:
-            styled(doc.add_paragraph(), date, body_font, S["body_size_pt"],
-                   align=WD_ALIGN_PARAGRAPH.RIGHT, right_indent_cm=1.6, line_pt=S["line_spacing_pt"])
-
-    bio = io.BytesIO()
-    doc.save(bio)
-    return bio.getvalue()
+    """导出公文格式 docx：交给 gongwen_std（GB/T 9704—2012 完整版式：文档网格 22 行 × 28 字、
+    层次标题字体、落款编排、附件说明、版记、奇偶页码）。字体参数保留以兼容旧调用，不再使用。"""
+    from app import gongwen_std
+    return gongwen_std.text_to_docx(content)
 
 
 _CN_NUM = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6,

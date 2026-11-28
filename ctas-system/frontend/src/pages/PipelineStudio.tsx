@@ -290,7 +290,7 @@ export default function PipelineStudio({ datasets }: { datasets: any[] }) {
     try {
       const { data } = await api.post(`/supervise/models/${lastKey}/run`)
       setDryResult({ ...data, dry_run: false })
-      message.success(`运行完成：命中 ${data.total_hits} 条，写入预警 ${data.upserted} 条`)
+      message.success(`运行完成：命中 ${data.total_hits} 条，写入命中清单 ${data.upserted} 条`)
     } catch (e: any) { message.error(errMsg(e)) } finally { setRunning(false) }
   }
 
@@ -362,11 +362,11 @@ export default function PipelineStudio({ datasets }: { datasets: any[] }) {
             <Button icon={<ClearOutlined />} onClick={clearAll} disabled={!nodes.length}>清空</Button>
           </Tooltip>
           <span className="ps-tb-divider" />
-          <Tooltip title="按当前画布试算命中，不保存、不生成预警">
+          <Tooltip title="按当前画布试算命中，不保存、不写入命中清单">
             <Button icon={<PlayCircleOutlined />} loading={running} onClick={doDryRun} disabled={!!errs.length}>干跑预览</Button>
           </Tooltip>
           <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={doSave} disabled={!!errs.length}>保存模型</Button>
-          <Tooltip title={lastKey ? '正式运行：命中结果写入预警中枢' : '先保存模型，才能正式运行'}>
+          <Tooltip title={lastKey ? '正式运行：命中结果写入本部门命中清单' : '先保存模型，才能正式运行'}>
             <Button icon={<PlayCircleOutlined />} disabled={!lastKey} loading={running} onClick={doRun}>运行</Button>
           </Tooltip>
         </div>

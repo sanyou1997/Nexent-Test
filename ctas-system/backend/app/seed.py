@@ -2,35 +2,18 @@
 法规语料为公开文本节选（演示用，正式使用请替换为官方全文并核对条文）。
 幂等：已有数据时跳过。
 """
-from datetime import datetime, timedelta
-
-from app.models import (User, Petition, DocumentTemplate, Case, ConductCase,
-                        Inspection, InspectionFinding, SuperviseModel, Archive,
-                        BankStatement, Transcript, VerifyRule)
-from app.security import hash_password
+from app.models import User, DocumentTemplate, Archive, BankStatement, Transcript, VerifyRule
 from app.rag import ingest as rag_ingest
 from app.config import settings
-from app.supervise import MODELS
 
+# 演示账号：(用户名, 口令, 显示名, 角色, 部门编码)。平台管理员在系统管理部门，看不到各部门数据；
+# 各部门账号只看得到本部门上传的数据。账号由 tenancy.bootstrap 在建好部门后创建。
 USERS = [
-    ("admin", "Admin@123", "系统管理员", "admin"),
-    ("xinfang", "Xf@123456", "信访室·王主任", "xinfang"),
-    ("banan", "Ba@123456", "办案人员·李干事", "banan"),
-    ("shenli", "Sl@123456", "审理室·赵科长", "shenli"),
-]
-
-PETITIONS = [
-    ("XF20260901001", "反映某县住建局张某某同志在2024年担任局长期间，违规收受管理服务对象礼金共计5万元，"
-     "并涉嫌利用职务便利为私营企业主李某承揽工程提供帮助，数额较大，顶风违纪，性质恶劣。", "实名举报"),
-    ("XF20260901002", "反映某镇东风村村主任王某某侵占集体『三资』资金12万元，克扣村民惠民补贴资金，"
-     "侵害群众利益，多名村民联名反映。", "多人联名"),
-    ("XF20260901003", "反映某市城投集团董事长刘某某违规经商办企业，其配偶在集团下属公司违规持股分红，"
-     "未如实报告个人有关事项。", "网络举报"),
-    ("XF20260901004", "对2025年受到的党内警告处分不服，认为事实认定不清、量纪过重，申请复查。", "来信申诉"),
-    ("XF20260901005", "反映某区民政局副局长陈某某2025年3月在私人会所违规接受宴请，公车私用，"
-     "酒后驾驶被交警查处，媒体已有曝光，存在舆情风险。", "网络举报"),
-    ("XF20260901006", "反映某县住建局张某某在工程招投标中与私营企业主李某围标串标，收受好处费，"
-     "与此前举报情况一致，再次举报。", "再次举报"),
+    ("admin", "Admin@123", "系统管理员", "admin", "SYS"),
+    ("jc1", "Jc1@123456", "第一监督检查室·周干事", "staff", "JC1"),
+    ("jc2", "Jc2@123456", "第二监督检查室·吴干事", "staff", "JC2"),
+    ("jc3", "Jc3@123456", "第三监督检查室·郑干事", "staff", "JC3"),
+    ("scdc", "Sc@123456", "审查调查室·陈干事", "staff", "SC"),
 ]
 
 TEMPLATES = [
@@ -297,18 +280,20 @@ def _seed_verify_rules(db):
     db.commit()
 
 
-def run(db):
-    if db.query(User).count() == 0:
-        for username, pwd, real_name, role in USERS:
-            db.add(User(username=username, password_hash=hash_password(pwd),
-                        real_name=real_name, role=role))
-        db.commit()
+def _demo_owner(db):
+    """工具演示数据的归属：演示部门（审查调查室）及其演示账号；部门未建时返回 (None, None)。"""
+    from app.models import Department
+    from app.tenancy import DEMO_DEPT
+    dept = db.query(Department).filter(Department.code == DEMO_DEPT).first()
+    if dept is None:
+        return None, None
+    u = db.query(User).filter(User.dept_id == dept.id, User.role != "admin").order_by(User.id).first()
+    return dept.id, (u.id if u else None)
 
-    if db.query(Petition).count() == 0:
-        for i, (code, content, petitioner) in enumerate(PETITIONS):
-            db.add(Petition(code=code, content=content, petitioner=petitioner,
-                            channel=["网络", "来信", "来访"][i % 3]))
-        db.commit()
+
+def run(db):
+    """平台共享内容（文书模板、法规库、校验规则、报告语料）+ 工具演示数据（归演示部门）。须在部门建好后调用。"""
+    demo_dept, demo_user = _demo_owner(db)
 
     # 文书模板库：按名幂等补齐（老库只有 2 条时也能补齐新增模板，不重复插入）
     _have = {t.name for t in db.query(DocumentTemplate).all()}
@@ -344,92 +329,7 @@ def run(db):
             except ValueError:
                 pass
 
-    # ---- 四大业务模块 + 监督模型 演示数据（幂等）----
-    if db.query(Case).count() == 0:
-        now = datetime.utcnow()
-        c1 = Case(code="AJ20260901001", source="信访", subject="张某某",
-                  unit="某县住建局", title="违规收受管理服务对象礼金",
-                  content="2024年担任局长期间违规收受管理服务对象礼金5万元，并为私营企业主承揽工程提供帮助。",
-                  problem_type="违反廉洁纪律", urgency="高", status="初核中",
-                  linked_petition_id=1, due_at=now - timedelta(days=12), created_by=3)
-        c2 = Case(code="AJ20260901006", source="信访", subject="张某某",
-                  unit="某县住建局", title="工程招投标围标串标",
-                  content="在工程招投标中与私营企业主围标串标、收受好处费。",
-                  problem_type="职务违法", urgency="中", status="已立案",
-                  opened_at=now - timedelta(days=5), linked_petition_id=6,
-                  due_at=now + timedelta(days=10), created_by=3)
-        c3 = Case(code="AJ20260901002", source="信访", subject="王某某",
-                  unit="某镇东风村", title="侵占集体资金侵害群众利益",
-                  content="侵占集体『三资』资金12万元，克扣村民惠民补贴。",
-                  problem_type="群众纪律", urgency="高", status="待研判",
-                  linked_petition_id=2, due_at=now + timedelta(days=40),
-                  created_at=now - timedelta(days=90), created_by=3)
-        c4 = Case(code="AJ20260901003", source="信访", subject="刘某某",
-                  unit="某市城投集团", title="违规经商办企业未如实报告",
-                  content="违规经商办企业，配偶在下属公司违规持股分红，未如实报告个人有关事项。",
-                  problem_type="违反廉洁纪律", urgency="中", status="已分办",
-                  linked_petition_id=3, due_at=now + timedelta(days=20), created_by=3)
-        c5 = Case(code="AJ20260901005", source="信访", subject="陈某某",
-                  unit="某区民政局", title="违规接受宴请、公车私用",
-                  content="在私人会所违规接受宴请，公车私用，酒后驾驶被查，存在舆情风险。",
-                  problem_type="违反中央八项规定精神", urgency="高", status="初核中",
-                  linked_petition_id=5, due_at=now + timedelta(days=5), created_by=3)
-        c6 = Case(code="AJ20260901099", source="主动发现", subject="赵某某",
-                  unit="某区财政局", title="津补贴发放不规范",
-                  content="自行设立项目发放津补贴，涉嫌违规。",
-                  problem_type="违反廉洁纪律", urgency="低", status="待研判",
-                  due_at=now + timedelta(days=60), created_by=3)
-        db.add_all([c1, c2, c3, c4, c5, c6])
-        db.flush()
-
-        cc1 = ConductCase(code="DF20260901001", subject="陈某某", unit="某区民政局",
-                          category="违规吃喝", title="私人会所违规接受宴请",
-                          content="在私人会所接受管理服务对象宴请。",
-                          source="日常监督", status="待处置", exposure="否", created_by=3)
-        cc2 = ConductCase(code="DF20260901002", subject="孙某某", unit="某街道",
-                          category="收送礼品礼金", title="收受节日礼品礼金",
-                          content="春节期间收受管理服务对象礼品礼金。",
-                          source="节点监督", status="已通报", exposure="是", created_by=3)
-        cc3 = ConductCase(code="DF20260901003", subject="周某某", unit="某局",
-                          category="公车私用", title="公车私用办私事",
-                          content="多次使用单位公车办理个人事务。",
-                          source="日常监督", status="整改中", exposure="否", created_by=3)
-        db.add_all([cc1, cc2, cc3])
-        db.flush()
-
-        insp = Inspection(code="XZ2026080001", round_name="一届市委第五轮巡察",
-                          target="某县", group_name="第一巡察组",
-                          start_date="2026-08-01", end_date="2026-08-31",
-                          status="整改中", created_by=3)
-        db.add(insp)
-        db.flush()
-        f1 = InspectionFinding(inspection_id=insp.id,
-                               content="某县住建局工程项目招投标不规范，存在围标串标嫌疑",
-                               category="工程招投标", severity="高",
-                               transfer_to="案管", transfer_ref_id=c1.id,
-                               fix_status="整改中", due_at=now + timedelta(days=20), created_by=3)
-        f2 = InspectionFinding(inspection_id=insp.id,
-                               content="某县违规发放津补贴，超范围设立奖金项目",
-                               category="滥发津补贴", severity="中",
-                               transfer_to="党风", transfer_ref_id=cc3.id,
-                               fix_status="待整改", due_at=now - timedelta(days=35), created_by=3)
-        f3 = InspectionFinding(inspection_id=insp.id,
-                               content="财务内控制度缺失，大额支出未集体研究",
-                               category="财务管理", severity="中",
-                               transfer_to="", fix_status="待整改",
-                               due_at=now + timedelta(days=10),
-                               created_at=now - timedelta(days=45), created_by=3)
-        db.add_all([f1, f2, f3])
-        db.commit()
-
-    if db.query(SuperviseModel).count() == 0:
-        for key, spec in MODELS.items():
-            db.add(SuperviseModel(key=key, name=spec["name"], category=spec["category"],
-                                  description=spec["description"], enabled=True,
-                                  severity=spec["default_severity"],
-                                  threshold=spec["default_threshold"], builtin=True))
-        db.commit()
-
+    # ---- 工具演示数据（档案 / 流水 / 录音）：归演示部门，其他部门看不到 ----
     if db.query(Archive).count() == 0:
         _samples = [
             ("DA202601010001", "关于给予张某党内警告处分的决定", "县纪委", "案件档案",
@@ -442,7 +342,7 @@ def run(db):
         for no, title, source, cat, text, st in _samples:
             db.add(Archive(archive_no=no, title=title, source=source, category=cat,
                            ocr_text=text, page_count=1, char_count=len(text),
-                           status=st, file_name="", file_type="", uploaded_by=1))
+                           status=st, file_name="", file_type="", uploaded_by=demo_user, dept_id=demo_dept))
         db.commit()
 
     # ---- 银行流水 / 语音转录 演示数据（此前无 seed，首屏为空）----
@@ -468,7 +368,7 @@ def run(db):
                      "desc": "2026-03-19 同一笔 18.5 万元转出出现两次，疑为拆分或重复记账"},
                 ],
             },
-            created_by=3,
+            created_by=demo_user, dept_id=demo_dept,
         )
         db.add(bank)
         db.commit()
@@ -484,7 +384,7 @@ def run(db):
             filename="谈话录音_赵某某_津补贴_20260815.wav",
             duration_s=82.0, language="zh", status="完成",
             segments=segs, text="\n".join(s["text"] for s in segs),
-            audio_path="", created_by=3,
+            audio_path="", created_by=demo_user, dept_id=demo_dept,
         )
         db.add(transcript)
         db.commit()

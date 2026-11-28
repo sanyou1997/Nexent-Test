@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Alert, Button, Card, Checkbox, Drawer, Empty, Form, Input, InputNumber, Popconfirm, Radio, Select, Space,
+  Alert, Button, Card, Checkbox, Drawer, Empty, Form, Input, InputNumber, Popconfirm, Space,
   Switch, Table, Tabs, Tag, Tooltip, Typography, message,
 } from 'antd'
 import {
@@ -11,41 +11,33 @@ import { api, errMsg } from '../api/client'
 import { ROLE_NAMES } from '../auth'
 import PageHeader from '../components/PageHeader'
 
-interface ModuleDef { key: string; label: string; group: string; kind: 'base' | 'biz' | 'shared' | 'system' }
+interface ModuleDef { key: string; label: string; group: string; kind: 'base' | 'ctas' | 'tool' | 'knowledge' | 'system' }
 interface Catalog {
   modules: ModuleDef[]
   assignable: string[]
-  data_scopes: Record<string, string>
+  kinds: Record<string, string>
   summary: { key: string; label: string }[]
 }
 interface Dept {
   id: number; code: string; name: string; description: string
-  modules: string[]; data_scope: 'self' | 'custom' | 'all'; data_scope_label: string
-  scope_dept_ids: number[]; scope_dept_names: string[]
+  modules: string[]
   is_system: boolean; enabled: boolean; sort: number
   members: number; data: Record<string, number>; mcp_token: boolean; updated_at: string
 }
 
-const SCOPE_HELP: Record<string, string> = {
-  self: '只能查看和办理本部门的业务数据（推荐默认）。',
-  custom: '还可查看和办理所选部门的业务数据，例如审理室查阅审查调查室的全部案件。',
-  all: '可查看和办理全部部门的业务数据，适用于委领导、案管室等统筹部门。',
-}
-const SCOPE_COLOR: Record<string, string> = { self: 'default', custom: 'blue', all: 'orange' }
+/** 部门之间数据完全隔离（v3）：没有数据范围配置，也没有移交授权 */
+const ISOLATION_NOTE = '部门之间数据完全隔离：每个部门只看得到本部门上传的数据，以及由它产生的识别、分析、生成结果和操作轨迹；'
+  + '法规库、平台模板与平台报告语料为平台共享内容，各部门只读。平台管理员只看到各部门的数据量，看不到数据内容。'
 
 function deptBody(d: Dept, patch: Partial<Dept> = {}) {
   const x = { ...d, ...patch }
-  return {
-    code: x.code, name: x.name, description: x.description, modules: x.modules, data_scope: x.data_scope,
-    scope_dept_ids: x.data_scope === 'custom' ? x.scope_dept_ids : [], enabled: x.enabled, sort: x.sort,
-  }
+  return { code: x.code, name: x.name, description: x.description, modules: x.modules, enabled: x.enabled, sort: x.sort }
 }
 
 export default function Departments() {
   const nav = useNavigate()
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [depts, setDepts] = useState<Dept[]>([])
-  const [grantTotal, setGrantTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const [tab, setTab] = useState('list')
   const [editing, setEditing] = useState<Dept | 'new' | null>(null)
@@ -56,7 +48,6 @@ export default function Departments() {
       const [{ data: c }, { data: d }] = await Promise.all([api.get('/departments/catalog'), api.get('/departments')])
       setCatalog(c)
       setDepts(d.items)
-      setGrantTotal(d.grants)
     } catch (e) { message.error(errMsg(e)) } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -97,27 +88,25 @@ export default function Departments() {
     },
     {
       title: '功能模块', dataIndex: 'modules',
-      render: (mods: string[], d: Dept) => d.is_system ? <span style={{ color: '#64748b' }}>全部（平台管理员不受限）</span> : (
+      render: (mods: string[], d: Dept) => d.is_system ? <span style={{ color: '#64748b' }}>系统管理（平台管理员）</span> : (
         <Tooltip title={mods.map((k) => modLabel[k] || k).join('、')}>
           <span>
-            <b>{mods.length}</b><span style={{ color: '#64748b' }}> 个 · </span>
-            <span style={{ color: '#334155' }}>{mods.filter((k) => assignable.find((m) => m.key === k)?.kind === 'biz').slice(0, 5).map((k) => modLabel[k]).join('、')}</span>
-            {mods.filter((k) => assignable.find((m) => m.key === k)?.kind === 'biz').length > 5 && <span style={{ color: '#64748b' }}> 等</span>}
+            <b>{mods.length}</b><span style={{ color: '#64748b' }}> / {assignable.length} 个</span>
+            {mods.length < assignable.length && (
+              <span style={{ color: '#94a3b8', fontSize: 12 }}> · 未开通 {assignable.filter((m) => !mods.includes(m.key)).map((m) => m.label).join('、')}</span>
+            )}
           </span>
         </Tooltip>
       ),
     },
     {
-      title: '数据范围', dataIndex: 'data_scope', width: 190,
-      render: (s: string, d: Dept) => (
-        <div>
-          <Tag color={SCOPE_COLOR[s]}>{d.data_scope_label}</Tag>
-          {s === 'custom' && <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>+ {d.scope_dept_names.join('、')}</div>}
-        </div>
-      ),
+      title: '数据隔离', width: 110,
+      render: (_: any, d: Dept) => d.is_system
+        ? <Tag color="purple">不含部门数据</Tag>
+        : <Tooltip title={ISOLATION_NOTE}><Tag color="green" icon={<LockOutlined />}>仅本部门</Tag></Tooltip>,
     },
     {
-      title: '名下业务数据', dataIndex: 'data', width: 220,
+      title: '名下数据（条数）', dataIndex: 'data', width: 240,
       render: (data: Record<string, number>) => {
         const parts = (catalog?.summary || []).filter((s) => data[s.key]).map((s) => `${s.label} ${data[s.key]}`)
         return parts.length ? <span style={{ fontSize: 12, color: '#334155' }}>{parts.join(' · ')}</span> : <span style={{ color: '#94a3b8' }}>暂无</span>
@@ -139,7 +128,7 @@ export default function Departments() {
             </Popconfirm>
           )}
           {!d.is_system && (
-            <Popconfirm title="仅能删除没有账号和业务数据的部门，确定删除？" onConfirm={() => remove(d)}>
+            <Popconfirm title="仅能删除没有账号和数据的部门，确定删除？" onConfirm={() => remove(d)}>
               <Button size="small" type="link" danger>删除</Button>
             </Popconfirm>
           )}
@@ -153,12 +142,13 @@ export default function Departments() {
       <PageHeader
         icon={<ClusterOutlined />}
         title="部门与权限"
-        subtitle="按部门划分租户：部门决定可见的功能模块与业务数据范围，部门之间业务数据相互隔离；法规库、历史报告库、智能体等通用能力全平台共享。"
+        subtitle="部门决定开通哪些工具；部门之间数据完全隔离，每个部门只看得到本部门上传的数据及其过程、结果数据。"
         extra={<Space>
           <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>刷新</Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditing('new')}>新建部门</Button>
         </Space>}
       />
+      <Alert type="success" showIcon icon={<LockOutlined />} style={{ marginBottom: 12 }} message={ISOLATION_NOTE} />
       <Card styles={{ body: { paddingTop: 4 } }}>
         <Tabs activeKey={tab} onChange={setTab} items={[
           {
@@ -170,7 +160,6 @@ export default function Departments() {
             key: 'matrix', label: '模块权限矩阵',
             children: <ModuleMatrix depts={depts.filter((d) => !d.is_system)} modules={assignable} onSave={save} />,
           },
-          { key: 'grants', label: `移交授权（${grantTotal}）`, children: <GrantList active={tab === 'grants'} /> },
         ]} />
       </Card>
       {catalog && (
@@ -215,13 +204,12 @@ function ModuleMatrix({ depts, modules, onSave }: {
           },
           {
             title: '功能模块', dataIndex: 'label', width: 170, fixed: 'left' as const,
-            render: (l: string, m: ModuleDef) => <Space size={6}>{l}{m.kind === 'shared' && <Tag color="cyan" style={{ marginInlineEnd: 0 }}>通用 · 数据共享</Tag>}</Space>,
+            render: (l: string) => <Space size={6}>{l}</Space>,
           },
           ...depts.map((d) => ({
             title: (
               <div style={{ lineHeight: 1.3 }}>
                 <div style={{ fontWeight: 600 }}>{d.name}</div>
-                <Tag color={SCOPE_COLOR[d.data_scope]} style={{ marginTop: 4, marginInlineEnd: 0, fontWeight: 400 }}>{d.data_scope_label}</Tag>
               </div>
             ),
             key: `d${d.id}`, width: 130, align: 'center' as const,
@@ -235,31 +223,7 @@ function ModuleMatrix({ depts, modules, onSave }: {
   )
 }
 
-function GrantList({ active }: { active: boolean }) {
-  const [rows, setRows] = useState<any[]>([])
-  const [loading, setLoading] = useState(false)
-  useEffect(() => {
-    if (!active) return
-    setLoading(true)
-    api.get('/departments/grants', { params: { limit: 300 } }).then(({ data }) => setRows(data.items))
-      .catch((e) => message.error(errMsg(e))).finally(() => setLoading(false))
-  }, [active])
-  return (
-    <>
-      <Alert type="info" showIcon style={{ marginBottom: 12 }}
-        message="跨部门移交（信访转线索、移送审理、党风 / 巡察移交）时自动授权：接收部门可查阅来源记录，来源部门可跟踪新记录。授权只对这一条记录生效，不扩大部门数据范围。" />
-      <Table rowKey="id" size="small" loading={loading} dataSource={rows} pagination={{ pageSize: 20, hideOnSinglePage: true }}
-        columns={[
-          { title: '记录', render: (_: any, g: any) => `${g.resource} #${g.resource_id}` },
-          { title: '授权给', dataIndex: 'dept_name', render: (n: string) => <Tag color="blue">{n || '—'}</Tag> },
-          { title: '原因', dataIndex: 'reason' },
-          { title: '时间', dataIndex: 'created_at', width: 160 },
-        ]} />
-    </>
-  )
-}
-
-/** 部门配置抽屉：基本信息 / 功能模块 / 数据范围（含可见数据预览）/ MCP 令牌 / 部门账号 */
+/** 部门配置抽屉：基本信息 / 功能模块 / MCP 令牌 / 部门账号 */
 function DeptDrawer({ open, dept, depts, catalog, onClose, onSaved, onReload }: {
   open: boolean; dept: Dept | null; depts: Dept[]; catalog: Catalog
   onClose: () => void; onSaved: () => void; onReload: () => void
@@ -267,43 +231,25 @@ function DeptDrawer({ open, dept, depts, catalog, onClose, onSaved, onReload }: 
   const nav = useNavigate()
   const [form] = Form.useForm()
   const [saving, setSaving] = useState(false)
-  const [preview, setPreview] = useState<Record<string, number> | null>(null)
   const [members, setMembers] = useState<any[]>([])
   const [token, setToken] = useState('')
-  const scope = Form.useWatch('data_scope', form)
-  const scopeIds = Form.useWatch('scope_dept_ids', form)
   const mods: string[] = Form.useWatch('modules', form) || []
-  const timer = useRef<number>()
 
   useEffect(() => {
     if (!open) return
-    setPreview(null)
     setToken('')
     form.setFieldsValue(dept ? {
       name: dept.name, code: dept.code, description: dept.description, sort: dept.sort, enabled: dept.enabled,
-      modules: dept.modules, data_scope: dept.data_scope, scope_dept_ids: dept.scope_dept_ids,
+      modules: dept.modules,
     } : {
       name: '', code: '', description: '', sort: (depts.length + 1) * 10, enabled: true,
-      modules: ['ocr', 'transcripts', 'documents', 'verify', 'agents', 'qa', 'regulations', 'historical-reports'],
-      data_scope: 'self', scope_dept_ids: [],
+      modules: catalog.assignable,
     })
     if (dept) api.get('/users', { params: { dept_id: dept.id } }).then(({ data }) => setMembers(data)).catch(() => setMembers([]))
     else setMembers([])
     // 只在打开 / 切换部门时重置表单（刷新列表后不覆盖未保存的修改）
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, dept?.id])
-
-  // 数据范围可见量预览（未保存的配置也能先看效果）
-  useEffect(() => {
-    if (!open || !scope) return
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => {
-      api.post('/departments/preview-scope', {
-        dept_id: dept?.id ?? null, data_scope: scope, scope_dept_ids: scope === 'custom' ? (scopeIds || []) : [],
-      }).then(({ data }) => setPreview(data.counts)).catch(() => setPreview(null))
-    }, 250)
-    return () => window.clearTimeout(timer.current)
-  }, [open, scope, scopeIds, dept?.id])
 
   const groups = useMemo(() => {
     const out: { group: string; items: ModuleDef[] }[] = []
@@ -325,7 +271,7 @@ function DeptDrawer({ open, dept, depts, catalog, onClose, onSaved, onReload }: 
     const v = await form.validateFields()
     setSaving(true)
     try {
-      const body = { ...v, scope_dept_ids: v.data_scope === 'custom' ? v.scope_dept_ids : [] }
+      const body = { ...v }
       if (dept) await api.put(`/departments/${dept.id}`, body)
       else await api.post('/departments', body)
       message.success(dept ? '部门配置已保存' : '部门已创建')
@@ -347,7 +293,6 @@ function DeptDrawer({ open, dept, depts, catalog, onClose, onSaved, onReload }: 
     catch (e) { message.error(errMsg(e)) }
   }
 
-  const others = depts.filter((d) => d.id !== dept?.id)
   const isSystem = !!dept?.is_system
 
   return (
@@ -374,10 +319,10 @@ function DeptDrawer({ open, dept, depts, catalog, onClose, onSaved, onReload }: 
 
         <SectionTitle extra={<span style={{ color: '#64748b', fontWeight: 400 }}>已开通 {mods.length} 个</span>}>功能模块</SectionTitle>
         {isSystem ? (
-          <Alert type="info" showIcon message="平台管理员不受部门模块限制，可使用全部模块（含系统管理）。此处配置仅作用于本部门的非管理员账号。" style={{ marginBottom: 12 }} />
+          <Alert type="info" showIcon message="系统管理部门只放平台管理员：可使用全部模块与系统管理，但看不到各部门的数据（自己的数据归本部门）。" style={{ marginBottom: 12 }} />
         ) : (
           <div style={{ color: '#64748b', fontSize: 12, marginBottom: 8 }}>
-            工作台对所有部门开放；系统管理仅平台管理员可用。标注「通用」的模块数据全平台共享，其余模块数据按部门隔离。
+            工作台对所有部门开放；系统管理仅平台管理员可用。开通哪个工具，都只能处理和查看本部门的数据。
           </div>
         )}
         <Form.Item name="modules" noStyle>
@@ -397,7 +342,7 @@ function DeptDrawer({ open, dept, depts, catalog, onClose, onSaved, onReload }: 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 18px' }}>
                       {g.items.map((m) => (
                         <Checkbox key={m.key} value={m.key}>
-                          {m.label}{m.kind === 'shared' && <Tag color="cyan" style={{ marginLeft: 6, marginInlineEnd: 0, fontSize: 11, lineHeight: '16px' }}>通用</Tag>}
+                          {m.label}
                         </Checkbox>
                       ))}
                     </div>
@@ -408,35 +353,9 @@ function DeptDrawer({ open, dept, depts, catalog, onClose, onSaved, onReload }: 
           </Checkbox.Group>
         </Form.Item>
 
-        <SectionTitle>数据范围</SectionTitle>
-        <Form.Item name="data_scope" style={{ marginBottom: 8 }}>
-          <Radio.Group style={{ width: '100%' }}>
-            <div style={{ display: 'grid', gap: 8 }}>
-              {Object.entries(catalog.data_scopes).map(([k, label]) => (
-                <Radio key={k} value={k}>
-                  <b>{label}</b><span style={{ color: '#64748b', marginLeft: 8 }}>{SCOPE_HELP[k]}</span>
-                </Radio>
-              ))}
-            </div>
-          </Radio.Group>
-        </Form.Item>
-        {scope === 'custom' && (
-          <Form.Item name="scope_dept_ids" label="可访问的其他部门" rules={[{ required: true, message: '请至少选择一个部门' }]}>
-            <Select mode="multiple" placeholder="选择部门" options={others.map((d) => ({ value: d.id, label: d.name }))} />
-          </Form.Item>
-        )}
-        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', marginBottom: 8 }}>
-          <div style={{ fontSize: 12, color: '#64748b', marginBottom: 6 }}>按此配置，本部门账号可见的业务数据（含移交授权的记录）</div>
-          {preview ? (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px' }}>
-              {catalog.summary.map((s) => (
-                <span key={s.key} style={{ fontSize: 13 }}>{s.label} <b>{preview[s.key] ?? 0}</b></span>
-              ))}
-            </div>
-          ) : <span style={{ color: '#94a3b8', fontSize: 13 }}>{dept ? '计算中…' : '新部门暂无数据'}</span>}
-        </div>
-        <div style={{ color: '#64748b', fontSize: 12 }}>
-          跨部门移交（转线索、移送审理等）的记录不受此限制：接收部门可查阅来源记录，来源部门可跟踪办理结果。
+        <SectionTitle><LockOutlined /> 数据隔离</SectionTitle>
+        <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, padding: '10px 12px', fontSize: 12.5, color: '#166534' }}>
+          {ISOLATION_NOTE}
         </div>
       </Form>
 
@@ -444,8 +363,8 @@ function DeptDrawer({ open, dept, depts, catalog, onClose, onSaved, onReload }: 
         <>
           <SectionTitle><ApiOutlined /> MCP 服务令牌</SectionTitle>
           <div style={{ color: '#64748b', fontSize: 12, marginBottom: 8 }}>
-            在本部门对应的 Nexent 租户注册业务平台 MCP（ctas-tools）时填写此令牌，智能体经 MCP 只能查到本部门数据范围内的数据。
-            令牌只显示一次，重新生成即作废旧令牌。
+            为本部门单独部署 Nexent 租户时，在该租户注册业务平台 MCP（ctas-tools）填写此令牌，智能体经 MCP 只能查到本部门的数据。
+            共用一个 Nexent 租户时无需配置：平台在每轮对话里附带本部门的数据凭证。令牌只显示一次，重新生成即作废旧令牌。
           </div>
           <Space>
             <Tag color={dept.mcp_token ? 'green' : 'default'}>{dept.mcp_token ? '已配置' : '未配置'}</Tag>

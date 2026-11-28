@@ -30,7 +30,9 @@ def write_log(
         "detail": detail or {}, "ts": now.isoformat(),
     }
     with _write_lock:
-        last = db.query(AuditLog).order_by(AuditLog.id.desc()).first()
+        # 哈希链是全平台一条链：取上一条不受部门范围限制（只取 hash，不向请求方暴露其他部门记录）
+        last = (db.query(AuditLog).order_by(AuditLog.id.desc())
+                .execution_options(tenancy_bypass=True).first())
         prev_hash = last.hash if last else ""
         log = AuditLog(
             user_id=user_id, username=username, action=action,
@@ -44,7 +46,7 @@ def write_log(
 
 
 def verify_chain(db: Session) -> dict:
-    logs = db.query(AuditLog).order_by(AuditLog.id.asc()).all()
+    logs = db.query(AuditLog).order_by(AuditLog.id.asc()).execution_options(tenancy_bypass=True).all()
     prev = ""
     broken_at = None
     for lg in logs:

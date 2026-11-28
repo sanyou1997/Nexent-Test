@@ -61,12 +61,14 @@ export interface ChatRequest {
   subject_id?: number | null
   with_context?: boolean
   attachments?: any[]
+  /** 与 attachments 一一对应的部门签名：附件只能在上传部门的会话里引用 */
+  attachment_sigs?: string[]
 }
 
-/** 发起会话所在的业务对象：审理事项 / 案件线索 / 信访件（首轮可附带其上下文）。 */
-export type SubjectKind = 'trial' | 'case' | 'petition'
+/** 发起会话所在的业务对象：审理事项（首轮可附带其上下文）。业务办理模块下线后只有审理事项。 */
+export type SubjectKind = 'trial'
 export interface Subject { kind: SubjectKind; id: number; title?: string }
-export const SUBJECT_LABEL: Record<SubjectKind, string> = { trial: '本案', case: '本线索 / 案件', petition: '本信访件' }
+export const SUBJECT_LABEL: Record<SubjectKind, string> = { trial: '本案' }
 
 /* ---------- 状态 / 智能体列表：模块级缓存，多处组件共用一次请求 ---------- */
 
@@ -165,7 +167,7 @@ export async function uploadAttachments(files: File[]) {
   const fd = new FormData()
   files.forEach((f) => fd.append('files', f))
   const { data } = await api.post('/nexent/attachments', fd, { timeout: 300000 })
-  return (data.files || []) as { filename: string; s3_url: string; size: number }[]
+  return (data.files || []) as { filename: string; s3_url: string; size: number; ctas_sig?: string }[]
 }
 
 export async function saveAsDocument(body: {

@@ -1,11 +1,12 @@
-"""业务平台 MCP 服务（ctas-tools）：把平台的业务数据查询与确定性引擎开放给 Nexent 智能体。
+"""业务平台 MCP 服务（ctas-tools）：把平台的审理数据查询与确定性引擎开放给 Nexent 智能体。
 
 - 只读 / 预览：不写任何业务数据；量纪说理、证据链、程序合规均为离线确定性计算；
 - 鉴权：必须携带服务令牌（CTAS_MCP_TOKEN，在 Nexent 注册 MCP 时填写），否则一律 401；
-- 留痕：每次工具调用写入平台审计链（操作人记为 nexent-mcp）；
-- 数据范围：服务令牌级。部门令牌（「部门与权限」中生成，注册到该部门对应的 Nexent 租户）只返回该部门
-  数据范围内的数据；CTAS_MCP_TOKEN 为平台级令牌（全部部门，单租户部署时使用）。Nexent 调用工具时不携带
-  平台用户身份，因此只开放审理 / 研判所需的摘要级数据，不开放原件与附件。
+- 部门隔离：部门之间数据完全隔离。平台级令牌（单 Nexent 租户部署）本身不带任何部门数据权限——
+  审理 / 报告类数据工具必须带 ticket（平台在每轮对话里附带的部门数据凭证，HMAC 签名、4 小时过期），
+  只返回凭证所属部门的数据；不带凭证只能查平台共享的法规库与平台报告语料。
+  部门级令牌（「部门与权限」中生成，注册到该部门专用的 Nexent 租户）直接限定到该部门。
+- 留痕：每次工具调用写入平台审计链（操作人记为 nexent-mcp，归凭证所属部门）。
 
 运行：python -m app.mcp_server（容器内由 compose 的 ctas-mcp 服务启动，SSE 端点 /sse）。
 """
@@ -22,23 +23,38 @@ from starlette.responses import JSONResponse
 
 from app import audit, tenancy
 from app.database import SessionLocal, install_tenancy
-from app.models import Case, Petition, Trial
+from app.models import Case, Trial
 
 install_tenancy()
-# 本连接的数据范围（鉴权中间件按令牌设置；None = 平台级令牌，全部部门）
-_SCOPE: contextvars.ContextVar = contextvars.ContextVar("ctas_mcp_scope", default=None)
-
-
-def _session():
-    db = SessionLocal()
-    tenancy.apply_scope(db, _SCOPE.get())
-    return db
+# 本连接的鉴权结果：None = 平台级令牌（数据工具须带 ticket）；Scope = 部门级令牌
+_CONN: contextvars.ContextVar = contextvars.ContextVar("ctas_mcp_conn", default=None)
+# 平台共享内容的只读范围：没有部门，私有数据一条都看不到
+SHARED_ONLY = tenancy.Scope(None, None, frozenset(), "平台共享内容")
+NO_TICKET = {"error": "缺少或无效的数据凭证 ticket：请把平台在对话中提供的「数据凭证」（ctk1. 开头）原样作为 "
+                      "ticket 参数传入；凭证只对发起对话的部门有效，过期后请让用户重新发起提问。"}
 
 TOKEN = os.getenv("CTAS_MCP_TOKEN", "").strip()
 PORT = int(os.getenv("CTAS_MCP_PORT", "8097"))
 mcp = FastMCP("纪检监察业务平台", host="0.0.0.0", port=PORT)
 
 MAX_TEXT = 3000
+
+
+def _open(ticket: str = "", required: bool = True):
+    """按连接令牌 / 数据凭证打开限定范围的 Session。返回 (db, None) 或 (None, 错误)。"""
+    db = SessionLocal()
+    conn = _CONN.get()
+    if conn is not None:                       # 部门级令牌：固定为该部门
+        scope = conn
+    else:
+        scope = tenancy.scope_for_ticket(db, ticket) if ticket else None
+        if scope is None:
+            if required:
+                db.close()
+                return None, NO_TICKET
+            scope = SHARED_ONLY
+    tenancy.apply_scope(db, scope)
+    return db, None
 
 
 def _cut(s: str | None, n: int = MAX_TEXT) -> str:
@@ -48,73 +64,22 @@ def _cut(s: str | None, n: int = MAX_TEXT) -> str:
 
 def _log(db, tool: str, detail: dict):
     try:
-        sc = _SCOPE.get()
+        sc = tenancy.current_scope(db)
         audit.write_log(db, None, "nexent-mcp", "mcp_tool_call", "mcp", tool,
-                        {**detail, "scope": sc.label if sc else "平台级"})
+                        {**detail, "scope": sc.label if sc else ""})
     except Exception:
         pass
-
-
-# ----------------------------- 案件 / 信访 -----------------------------
-
-@mcp.tool()
-def search_cases(keyword: str = "", limit: int = 10) -> list[dict]:
-    """按案号、被反映人、单位或案由关键词检索案件，返回案号、被反映人、单位、案由、问题类型、状态。"""
-    db = _session()
-    try:
-        q = db.query(Case)
-        if keyword:
-            k = f"%{keyword}%"
-            q = q.filter(or_(Case.code.like(k), Case.subject.like(k), Case.unit.like(k), Case.title.like(k)))
-        rows = q.order_by(Case.id.desc()).limit(max(1, min(limit, 30))).all()
-        _log(db, "search_cases", {"keyword": keyword, "hits": len(rows)})
-        return [{"code": c.code, "subject": c.subject, "unit": c.unit, "title": c.title,
-                 "problem_type": c.problem_type, "status": c.status,
-                 "due_at": c.due_at.strftime("%Y-%m-%d") if c.due_at else ""} for c in rows]
-    finally:
-        db.close()
-
-
-@mcp.tool()
-def get_case(code: str) -> dict:
-    """按案号取案件详情：基本信息、主要问题、处置意见与时限。"""
-    db = _session()
-    try:
-        c = db.query(Case).filter(Case.code == code).first()
-        _log(db, "get_case", {"code": code, "found": bool(c)})
-        if not c:
-            return {"error": f"未找到案号 {code}"}
-        return {"code": c.code, "source": c.source, "subject": c.subject, "unit": c.unit, "title": c.title,
-                "content": _cut(c.content), "problem_type": c.problem_type, "status": c.status,
-                "disposition": c.disposition, "disposition_note": _cut(c.disposition_note, 800),
-                "opened_at": c.opened_at.strftime("%Y-%m-%d") if c.opened_at else "",
-                "due_at": c.due_at.strftime("%Y-%m-%d") if c.due_at else ""}
-    finally:
-        db.close()
-
-
-@mcp.tool()
-def get_petition(code: str) -> dict:
-    """按信访编号取信访件：反映内容、已抽取要素、分类标签、紧急程度与办理状态。"""
-    db = _session()
-    try:
-        p = db.query(Petition).filter(Petition.code == code).first()
-        _log(db, "get_petition", {"code": code, "found": bool(p)})
-        if not p:
-            return {"error": f"未找到信访件 {code}"}
-        return {"code": p.code, "channel": p.channel, "status": p.status, "urgency": p.urgency,
-                "content": _cut(p.content), "summary": p.summary, "elements": p.elements, "labels": p.labels,
-                "biz_type": p.biz_type}
-    finally:
-        db.close()
 
 
 # ----------------------------- 审理 -----------------------------
 
 @mcp.tool()
-def search_trials(keyword: str = "", limit: int = 10) -> list[dict]:
-    """按事项名称或被审查调查人检索审理事项，返回 trial_id、事项、被审查调查人、状态。"""
-    db = _session()
+def search_trials(ticket: str, keyword: str = "", limit: int = 10) -> dict:
+    """按事项名称或被审查调查人检索本部门的审理事项，返回 {total, items:[trial_id、事项、被审查调查人、状态]}。
+    ticket 为平台在对话中提供的数据凭证（ctk1. 开头），原样传入；只返回发起部门的数据。"""
+    db, err = _open(ticket)
+    if err:
+        return err
     try:
         q = db.query(Trial)
         if keyword:
@@ -122,17 +87,29 @@ def search_trials(keyword: str = "", limit: int = 10) -> list[dict]:
             q = q.filter(or_(Trial.title.like(k), Trial.subject.like(k)))
         rows = q.order_by(Trial.id.desc()).limit(max(1, min(limit, 30))).all()
         _log(db, "search_trials", {"keyword": keyword, "hits": len(rows)})
-        return [{"trial_id": t.id, "title": t.title, "subject": t.subject, "status": t.status,
-                 "problem_type": t.problem_type} for t in rows]
+        # 必须返回对象：返回列表时 MCP 会拆成多段内容（Nexent 只取第一段），空列表则没有内容（Nexent 报 500）
+        # 关联案件建档的事项，被审查调查人、问题性质记在案件上：为空时取案件的（案件同样受部门范围限制）
+        def _case(t):
+            return db.get(Case, t.case_id) if t.case_id and not (t.subject and t.problem_type) else None
+        items = []
+        for t in rows:
+            c = _case(t)
+            items.append({"trial_id": t.id, "title": t.title, "subject": t.subject or (c.subject if c else ""),
+                          "status": t.status, "problem_type": t.problem_type or (c.problem_type if c else "")})
+        return {"total": len(items), "items": items,
+                "note": "" if items else "本部门没有符合条件的审理事项"}
     finally:
         db.close()
 
 
 @mcp.tool()
-def get_trial_context(trial_id: int) -> dict:
-    """取审理事项的结构化案情摘要：基本情况、主要问题、阅卷摘要、证据与程序校验结论、量纪说理稿。"""
+def get_trial_context(ticket: str, trial_id: int) -> dict:
+    """取审理事项的结构化案情摘要：基本情况、主要问题、阅卷摘要、证据与程序校验结论、量纪说理稿。
+    ticket 为平台在对话中提供的数据凭证（ctk1. 开头），原样传入；只能查发起部门的审理事项。"""
     from app.routers.nexent import build_trial_context
-    db = _session()
+    db, err = _open(ticket)
+    if err:
+        return err
     try:
         try:
             ctx = build_trial_context(db, trial_id)
@@ -145,10 +122,13 @@ def get_trial_context(trial_id: int) -> dict:
 
 
 @mcp.tool()
-def sentencing_reasoning(trial_id: int) -> dict:
-    """运行量纪说理引擎（离线确定性）：定性、适用条款、党纪 / 政务处分参考区间、从轻从重情节与说理稿。"""
+def sentencing_reasoning(ticket: str, trial_id: int) -> dict:
+    """运行量纪说理引擎（离线确定性）：定性、适用条款、党纪 / 政务处分参考区间、从轻从重情节与说理稿。
+    ticket 为平台在对话中提供的数据凭证（ctk1. 开头），原样传入；只能查发起部门的审理事项。"""
     from app.sentencing import build_sentencing_reasoning
-    db = _session()
+    db, err = _open(ticket)
+    if err:
+        return err
     try:
         t = db.get(Trial, trial_id)
         if not t:
@@ -164,10 +144,13 @@ def sentencing_reasoning(trial_id: int) -> dict:
 
 
 @mcp.tool()
-def evidence_and_procedure_check(trial_id: int) -> dict:
-    """重新计算（不落库）证据链完整性校验与程序合规检查，返回结论与问题清单。"""
+def evidence_and_procedure_check(ticket: str, trial_id: int) -> dict:
+    """重新计算（不落库）证据链完整性校验与程序合规检查，返回结论与问题清单。
+    ticket 为平台在对话中提供的数据凭证（ctk1. 开头），原样传入；只能查发起部门的审理事项。"""
     from app.routers.trials import _evidence_chain, _procedure_check
-    db = _session()
+    db, err = _open(ticket)
+    if err:
+        return err
     try:
         t = db.get(Trial, trial_id)
         if not t:
@@ -191,7 +174,7 @@ def evidence_and_procedure_check(trial_id: int) -> dict:
 def check_legal_citations(text: str) -> dict:
     """从文书文本中抽取法规引用（《法规名》第X条），逐条核对平台法规库是否存在该条款及原文。"""
     from app.refcheck import check_refs, extract_refs
-    db = _session()
+    db, _ = _open(required=False)
     try:
         refs = extract_refs(text or "")
         result = check_refs(db, refs) if refs else []
@@ -206,7 +189,7 @@ def get_regulation_article(law: str, article_no: str) -> dict:
     """按法规名称（全称或简称）和条号（如「第九十七条」或「97」）精确取平台法规库中的条文原文、所属章节与版本。"""
     from app.models import Regulation, RegulationArticle
     from app.refcheck import check_refs
-    db = _session()
+    db, _ = _open(required=False)
     try:
         no = article_no.strip()
         r = (check_refs(db, [{"law": law.strip("《》 "), "article_no": no}]) or [{}])[0]
@@ -224,11 +207,12 @@ def get_regulation_article(law: str, article_no: str) -> dict:
 
 
 @mcp.tool()
-def search_similar_reports(query: str, top_k: int = 5) -> dict:
-    """在历史审计 / 巡察 / 审理报告库中检索类似问题，返回报告标题、单位、问题类别、金额与命中片段。"""
+def search_similar_reports(query: str, top_k: int = 5, ticket: str = "") -> dict:
+    """在历史审计 / 巡察 / 审理报告库中检索类似问题，返回报告标题、单位、问题类别、金额与命中片段。
+    带 ticket（平台在对话中提供的数据凭证）时检索本部门上传的报告 + 平台报告语料；不带只检索平台报告语料。"""
     from app.routers.historical_reports import search_reports
     from app.schemas import HistoricalReportSearchIn
-    db = _session()
+    db, _ = _open(ticket, required=False)
     try:
         r = search_reports(HistoricalReportSearchIn(q=query, top_k=max(1, min(top_k, 10))), db=db, user=None)
         _log(db, "search_similar_reports", {"query": query[:60], "hits": len(r.get("hits") or [])})
@@ -256,7 +240,7 @@ class TokenAuth:
         headers = dict(scope.get("headers") or [])
         got = headers.get(b"authorization", b"").decode("latin-1").removeprefix("Bearer ").strip()
         if TOKEN and hmac.compare_digest(got.encode(), TOKEN.encode()):
-            dept_scope = None                      # 平台级令牌
+            dept_scope = None                      # 平台级令牌：数据工具须带部门数据凭证
         else:
             db = SessionLocal()
             try:
@@ -266,7 +250,7 @@ class TokenAuth:
             if dept_scope is None:
                 return await JSONResponse({"detail": "unauthorized"}, status_code=401)(scope, receive, send)
         # 工具调用在 SSE 连接的会话任务里执行，会继承这里设置的上下文
-        _SCOPE.set(dept_scope)
+        _CONN.set(dept_scope)
         return await self.app(scope, receive, send)
 
 

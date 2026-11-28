@@ -1,8 +1,13 @@
 """Nexent 北向接口接入层（CTAS 作为业务系统，调用 Nexent 已发布的智能体与会话能力）。
 
 接入方式：Nexent 北向 API（/nb/v1/*），Bearer API Key 鉴权。
-- 全系统共用一个 Key（管理员在「系统管理 → Nexent 接入」配置），Nexent 侧会话都记在该 Key 对应的账号下；
-- 会话归属由 CTAS 自己的 nexent_conversations 表登记，保证每个 CTAS 用户只看得到自己的会话。
+- 租户模式（tenant_mode）：
+  · shared   全平台一个 Nexent 租户（管理员在「系统管理 → Nexent 接入」配置的 Key），Nexent 侧会话都记在该账号下；
+  · per_dept 每个业务部门一个 Nexent 租户（dept_tenants：部门 id → 该租户账号的 Key）。部门账号触发的全部 AI 调用
+    （场景智能体、智能体对话、附件、会话查看）都走本部门租户，Nexent 里的会话、附件、调用记录也按部门分开；
+    本部门租户未开通时 AI 功能不可用，绝不回落到共享租户。平台管理员与系统任务用平台租户（上面那个 Key）。
+  智能体在各租户里由同一份脚本安装（docker/nexent/install_scene_agents.py），定义只有一份。
+- 会话归属由 CTAS 自己的 nexent_conversations 表登记（含所在租户），保证每个 CTAS 用户只看得到自己的会话。
 
 配置持久化在 BASE_DIR/data/nexent_settings.json（data/ 不进版本库，Key 不会被提交）；
 未配置时回落到环境变量 NEXENT_BASE_URL / NEXENT_API_KEY / NEXENT_DEFAULT_AGENT。
@@ -29,7 +34,7 @@ SETTINGS_FILE = Path(os.getenv("NEXENT_SETTINGS_FILE") or (BASE_DIR / "data" / "
 DEFAULT_BASE_URL = "http://127.0.0.1:5013"
 
 _lock = threading.Lock()
-_status_cache: dict[str, Any] = {"at": 0.0, "value": None}
+_status_cache: dict[str, Any] = {"at": 0.0, "value": None, "by_key": {}}
 _STATUS_TTL = 15.0
 
 
@@ -37,13 +42,13 @@ _STATUS_TTL = 15.0
 # 平台所有大模型调用按「场景」交给一个 Nexent 智能体处理；用哪个模型、挂哪些知识库与工具都在 Nexent 里配，
 # 平台不做模型路由。key = 场景，value = (名称, 说明, 默认智能体名)
 SCENES: dict[str, tuple[str, str, str]] = {
-    "extract": ("要素抽取", "信访要素、报告字段补空、流水表头映射等结构化抽取（JSON）", "ctas_extract"),
+    "extract": ("要素抽取", "报告字段补空、审理材料字段、流水表头映射等结构化抽取（JSON）", "ctas_extract"),
     "writing": ("文书起草与润色", "立案决定书、审理报告、申诉决定书、廉政回复、模板文书的起草润色", "ctas_writer"),
     # 文书审查只看文本本身（条款引用已由平台法规库确定性核对），用不带工具的写作智能体，响应快
     "review": ("文书审查", "文书连贯性、逻辑矛盾、前后表述一致性复核", "ctas_writer"),
     "law_qa": ("法规问答", "基于本地法规库的党纪法规问答（逐条出处）", "ctas_law_qa"),
     "minutes": ("谈话纪要", "谈话 / 会议录音转写后的结构化纪要", "ctas_writer"),
-    "analysis": ("研判分析", "线索研判、类案比对、审理协审等需要推理的分析", "ctas_analyst"),
+    "analysis": ("研判分析", "审理协审、类案比对等需要推理的分析（经数据凭证只取本部门数据）", "ctas_analyst"),
 }
 # 代码里各调用点的 scene 标签 → 场景
 SCENE_ALIASES = {
@@ -68,10 +73,17 @@ def _env_defaults() -> dict:
         "attach_context_default": True,
         "timeout": int(os.getenv("NEXENT_TIMEOUT", "600") or 600),
         "scene_agents": {k: v[2] for k, v in SCENES.items()},
+        "tenant_mode": "shared",
+        "dept_tenants": {},
     }
 
 
+TENANT_MODES = {"shared": "全平台共用一个 Nexent 租户", "per_dept": "每个部门一个 Nexent 租户"}
+PLATFORM = ""          # 会话所在租户标记：空 = 平台租户；部门租户为 "dept:<部门 id>"
+
+
 def load_settings() -> dict:
+    """平台租户的配置（平台管理员、系统任务、识别服务配置读取用）；部门调用请用 settings_for_user / settings_for_dept。"""
     cfg = _env_defaults()
     try:
         if SETTINGS_FILE.exists():
@@ -94,6 +106,19 @@ def save_settings(patch: dict) -> dict:
                 cfg[k] = patch[k]
         if isinstance(patch.get("scene_agents"), dict):
             cfg["scene_agents"].update({k: (v or "") for k, v in patch["scene_agents"].items() if k in SCENES})
+        if patch.get("tenant_mode") in TENANT_MODES:
+            cfg["tenant_mode"] = patch["tenant_mode"]
+        if isinstance(patch.get("dept_tenants"), dict):      # {部门 id: {api_key, email, tenant, code, name} | None}
+            tenants = dict(cfg.get("dept_tenants") or {})
+            for k, v in patch["dept_tenants"].items():
+                if v is None:
+                    tenants.pop(str(k), None)
+                elif isinstance(v, dict):
+                    cur = dict(tenants.get(str(k)) or {})
+                    cur.update({x: str(v[x]).strip() for x in ("api_key", "email", "tenant", "code", "name") if v.get(x)})
+                    cur["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                    tenants[str(k)] = cur
+            cfg["dept_tenants"] = tenants
         # Key：传非空才更新；clear_api_key=True 显式清空
         if patch.get("clear_api_key"):
             cfg["api_key"] = ""
@@ -127,7 +152,74 @@ def public_settings(cfg: dict | None = None) -> dict:
         "timeout": int(cfg.get("timeout") or 600),
         "scene_agents": cfg.get("scene_agents") or {},
         "scenes": [{"key": k, "name": v[0], "desc": v[1], "default": v[2]} for k, v in SCENES.items()],
+        "tenant_mode": cfg.get("tenant_mode") or "shared",
+        "tenant_modes": TENANT_MODES,
+        "dept_tenants": {k: {"email": v.get("email", ""), "tenant": v.get("tenant", ""), "code": v.get("code", ""),
+                             "name": v.get("name", ""), "has_api_key": bool(v.get("api_key")),
+                             "api_key_masked": mask_key(v.get("api_key", "")), "updated_at": v.get("updated_at", "")}
+                         for k, v in (cfg.get("dept_tenants") or {}).items()},
     }
+
+
+# ----------------------------- 按部门取配置 -----------------------------
+
+def _dept_of_user(user_id) -> tuple[int | None, bool]:
+    """(部门 id, 是否系统管理部门)。查不到返回 (None, False)。"""
+    if not user_id:
+        return None, False
+    try:
+        from app.database import SessionLocal
+        from app.models import Department, User
+        db = SessionLocal()
+        try:
+            u = db.get(User, int(user_id))
+            d = db.get(Department, u.dept_id) if u and u.dept_id else None
+            return (d.id if d else None), bool(d and d.is_system) or bool(u and u.role == "admin")
+        finally:
+            db.close()
+    except Exception:
+        return None, False
+
+
+def settings_for_dept(dept_id: int | None, is_system: bool = False, base: dict | None = None) -> dict:
+    """某部门应使用的 Nexent 配置。共享模式 / 系统管理部门：平台租户；部门租户模式：该部门租户
+    （未开通时 api_key 为空 → is_ready 为假，调用方据此报「本部门未开通」，不回落到共享租户）。"""
+    cfg = dict(base or load_settings())
+    cfg["tenant_ref"] = PLATFORM
+    if cfg.get("tenant_mode") != "per_dept" or is_system:
+        return cfg
+    t = (cfg.get("dept_tenants") or {}).get(str(dept_id or "")) or {}
+    cfg["api_key"] = t.get("api_key", "")
+    cfg["tenant_ref"] = f"dept:{dept_id}" if dept_id else "dept:none"
+    cfg["tenant_name"] = t.get("name", "")
+    if not cfg["api_key"]:
+        cfg["not_ready_reason"] = "本部门的 Nexent 租户尚未开通，智能体暂不可用，请联系平台管理员"
+    return cfg
+
+
+def settings_for_user(user_id) -> dict:
+    dept_id, is_system = _dept_of_user(user_id)
+    if not user_id:                       # 系统任务：平台租户
+        is_system = True
+    return settings_for_dept(dept_id, is_system)
+
+
+def settings_for_ref(tenant_ref: str | None) -> dict:
+    """按会话登记的租户标记取配置（查看 / 续聊旧会话时，会话在哪个租户就去哪个租户）。"""
+    base = load_settings()
+    ref = tenant_ref or PLATFORM
+    if ref == PLATFORM:
+        cfg = dict(base)
+        cfg["tenant_ref"] = PLATFORM
+        return cfg
+    try:
+        dept_id = int(ref.split(":", 1)[1])
+    except (IndexError, ValueError):
+        dept_id = None
+    t = (base.get("dept_tenants") or {}).get(str(dept_id or "")) or {}
+    cfg = dict(base)
+    cfg.update(api_key=t.get("api_key", ""), tenant_ref=ref, tenant_name=t.get("name", ""))
+    return cfg
 
 
 def api_root(cfg: dict) -> str:
@@ -152,6 +244,7 @@ def auth_headers(cfg: dict, extra: dict | None = None) -> dict:
 def invalidate_status() -> None:
     _status_cache["at"] = 0.0
     _status_cache["value"] = None
+    _status_cache["by_key"] = {}
 
 
 class NexentError(Exception):
@@ -231,12 +324,14 @@ def list_agents(cfg: dict) -> list[dict]:
     return agents
 
 
-def status(force: bool = False) -> dict:
-    """连接状态（顶栏状态灯用），带 15 秒缓存，避免每次刷新页面都打 Nexent。"""
+def status(force: bool = False, cfg: dict | None = None) -> dict:
+    """连接状态（顶栏状态灯用），按 Key 分别缓存 15 秒，避免每次刷新页面都打 Nexent。cfg 缺省为平台租户。"""
     now = time.time()
-    if not force and _status_cache["value"] is not None and now - _status_cache["at"] < _STATUS_TTL:
-        return _status_cache["value"]
-    cfg = load_settings()
+    cfg = cfg or load_settings()
+    ck = (cfg.get("tenant_ref") or "") + "|" + (cfg.get("api_key") or "")[-8:]
+    hit = _status_cache["by_key"].get(ck)
+    if not force and hit and now - hit[0] < _STATUS_TTL:
+        return hit[1]
     out = {
         "enabled": bool(cfg.get("enabled")),
         "configured": bool(cfg.get("api_key")),
@@ -251,7 +346,7 @@ def status(force: bool = False) -> dict:
         out["error"] = "管理员已停用 Nexent 接入"
     elif not cfg.get("api_key"):
         out["reachable"] = health(cfg)
-        out["error"] = "尚未配置 Nexent API Key"
+        out["error"] = cfg.get("not_ready_reason") or "尚未配置 Nexent API Key"
     else:
         out["reachable"] = health(cfg)
         if not out["reachable"]:
@@ -262,7 +357,9 @@ def status(force: bool = False) -> dict:
                 out["authorized"] = True
             except NexentError as e:
                 out["error"] = str(e)
-    _status_cache.update(at=now, value=out)
+    out["tenant_mode"] = cfg.get("tenant_mode") or "shared"
+    out["tenant_name"] = cfg.get("tenant_name") or ("" if out["tenant_mode"] == "shared" else "平台租户")
+    _status_cache["by_key"][ck] = (now, out)
     return out
 
 

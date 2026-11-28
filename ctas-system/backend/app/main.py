@@ -16,12 +16,11 @@ from fastapi.staticfiles import StaticFiles
 from app.config import BASE_DIR, settings
 from app.database import Base, engine, SessionLocal, install_tenancy
 from app import seed, migrate, demo_data, tenancy
-from app.routers import (auth, users, regulations, qa, petitions, documents,
-                         auditlog, ocr, asr, stats, transcripts, bank, verify,
-                         cases, trials, conductor, inspections,
-                         supervise, alerts, clue, integrity, assistant, education, archives,
-                         datasets, appeals, system, data_intake, historical_reports, nexent, recognition, workbench,
-                         trial_materials, departments)
+# 工具化平台：只保留工具类模块 + 审理辅助系统（原 CTAS）；信访 / 线索 / 案件 / 党风 / 巡察 / 预警督办 /
+# 廉政档案等业务办理模块已下线（数据表保留，不再有接口）。
+from app.routers import (auth, users, regulations, qa, documents, auditlog, ocr, asr, transcripts, bank, verify,
+                         trials, supervise, alerts, archives, datasets, appeals, system, historical_reports,
+                         nexent, recognition, workbench, trial_materials, departments)
 
 install_tenancy()  # 部门隔离：ORM 统一过滤 + 新建记录自动归属
 
@@ -36,18 +35,21 @@ async def lifespan(app: FastAPI):
     migrate.dedup_partial_regulations(engine)  # 残本法规去重（网页提炼丢条事故善后）
     db = SessionLocal()
     try:
-        seed.run(db)
+        t = tenancy.bootstrap(db)  # 四个部门 + 演示账号；首次升级时撤销旧部门并入审查调查室（幂等）
+        if t:
+            print(f"[tenancy] {t}")
+        seed.run(db)               # 平台共享模板 / 规则 / 法规 / 报告语料 + 工具演示数据（归演示部门）
         info = demo_data.run(db)  # 法规全集 + 审理示范案件（幂等）
         if any(info.values()):
             print(f"[demo-data] {info}")
-        t = tenancy.bootstrap(db)  # 默认部门、账号归部门、历史数据归属、移交授权（幂等）
-        if any(t.values()):
-            print(f"[tenancy] {t}")
+        n = tenancy.backfill(db)   # 未指定归属的私有数据兜底归属（查不到经办部门的归系统管理部门）
+        if n:
+            print(f"[tenancy-backfill] {n}")
     finally:
         db.close()
     yield
 
-app = FastAPI(title="纪检监察业务辅助平台", version="2.0", lifespan=lifespan)
+app = FastAPI(title="纪检监察业务辅助平台", version="3.0", lifespan=lifespan)
 
 
 # ---- 全局异常处理：统一错误响应结构 + 服务端日志 ----
@@ -88,20 +90,16 @@ app.add_middleware(
     allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
 )
 
-for r in (auth.router, users.router, regulations.router, qa.router,
-          petitions.router, documents.router, auditlog.router,
-          ocr.router, asr.router, stats.router, transcripts.router, bank.router,
-          verify.router, cases.router, trials.router, conductor.router,
-          inspections.router, supervise.router, alerts.router, clue.router,
-          integrity.router, assistant.router, education.router, archives.router,
-          datasets.router, appeals.router, system.router,
-          data_intake.router, historical_reports.router, nexent.router, recognition.router, workbench.router,
+for r in (auth.router, users.router, regulations.router, qa.router, documents.router, auditlog.router,
+          ocr.router, asr.router, transcripts.router, bank.router, verify.router, trials.router,
+          supervise.router, alerts.router, archives.router, datasets.router, appeals.router, system.router,
+          historical_reports.router, nexent.router, recognition.router, workbench.router,
           trial_materials.router, departments.router):
     app.include_router(r)
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "app": "纪检监察业务辅助平台", "version": "2.0"}
+    return {"ok": True, "app": "纪检监察业务辅助平台", "version": "3.0"}
 
 
 # ---- 前端静态托管（打包部署模式：BASE_DIR/web 下存在构建产物时启用）----
@@ -111,6 +109,9 @@ if WEB_DIR.is_dir():
 
     @app.get("/{full_path:path}")
     async def spa(full_path: str, request: Request):
+        # 未注册的接口（含已下线的业务模块接口）返回 404，不回退成页面
+        if full_path == "api" or full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "接口不存在或已下线", "code": "HTTP_ERROR"})
         # 命中真实文件则返回文件，否则回退 index.html（SPA 路由刷新支持）
         target = (WEB_DIR / full_path).resolve()
         if (full_path and target.is_file()

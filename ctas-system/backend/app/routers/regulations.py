@@ -128,7 +128,7 @@ def list_articles(regulation_id: int | None = None, q: str = "", page: int = 1,
 # ---------------------------------------------------------------------------
 @router.post("/create")
 def create_from_text(payload: dict, db: Session = Depends(get_db),
-                     user: User = Depends(require_roles("admin", "xinfang"))):
+                     user: User = Depends(require_roles("admin"))):
     """请求体：{text, source?, official?, category?}。
     复用语料切块规则（首行 法规名|版本|生效日期，## 章，【第X条】内容）。
     """
@@ -180,7 +180,7 @@ def create_from_text(payload: dict, db: Session = Depends(get_db),
 async def ingest_file(file: UploadFile = File(...), official: bool = Form(False),
                       category: str = Form("其他"),
                       source: str = Form(""), db: Session = Depends(get_db),
-                      user: User = Depends(require_roles("admin", "xinfang"))):
+                      user: User = Depends(require_roles("admin"))):
     """上传法规/业务语料入库：txt/md 直接解析；PDF/扫描件经 MinerU 解析为文本后条款级切块。
 
     official=true 表示"正式文档录入"：以发布机关原文入库，标记只读（不可编辑）。
