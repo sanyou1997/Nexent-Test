@@ -506,3 +506,10 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 14px; }
 .cx-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .cx-eff { margin-top: 10px; font-size: 12.5px; color: var(--cx-text-2); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .cx-eff .ant-tag { margin: 0; }
+
+/* 顶栏：当前部门（数据隔离单位） */
+.cx-dept-pill {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+  border-radius: 999px; background: #ecfdf5; color: #065f46; font-size: 12.5px; white-space: nowrap;
+  border: 1px solid #a7f3d0;
+}

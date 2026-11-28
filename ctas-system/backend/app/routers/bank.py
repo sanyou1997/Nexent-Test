@@ -147,7 +147,7 @@ def _suggest_mapping(header_cells: list):
     return mapping, pending
 
 
-def _llm_mapping(header_cells: list, samples: list) -> dict:
+def _llm_mapping(header_cells: list, samples: list, user_id=None) -> dict:
     """离线环境无算力：尝试调用大模型推断未命中字段，失败则返回空（交由人工映射）。"""
     try:
         from app.llm import provider  # 可选依赖
@@ -160,7 +160,8 @@ def _llm_mapping(header_cells: list, samples: list) -> dict:
             "date,time,amount,in_amt,out_amt,flag,summary,counterparty,account,balance。\n"
             f"表头字段：{header_cells}\n样本行：{samples[:3]}\n只返回 JSON 对象，键为标准字段，值为表头字段名。"
         )
-        gen = provider.chat([{"role": "user", "content": prompt}], scene="extract", user_id=0)
+        # 样本行是本部门的流水数据：带上用户，部门租户模式下只进本部门的 Nexent 租户
+        gen = provider.chat([{"role": "user", "content": prompt}], scene="extract", user_id=user_id)
         if not gen:
             return {}
         import json
@@ -450,7 +451,8 @@ async def parse(
     mapping, pending = _suggest_mapping(header_cells)
     # 关键词未命中关键字段 → 尝试 LLM 推断（离线自动跳过）
     if pending:
-        llm_map = _llm_mapping(header_cells, [_cells(raw.iloc[i]) for i in range(header_idx + 1, min(header_idx + 4, len(raw)))])
+        llm_map = _llm_mapping(header_cells, [_cells(raw.iloc[i]) for i in range(header_idx + 1, min(header_idx + 4, len(raw)))],
+                               user_id=user.id)
         for k, v in llm_map.items():
             if k not in mapping:
                 mapping[k] = v

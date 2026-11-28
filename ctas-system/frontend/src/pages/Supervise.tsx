@@ -5,7 +5,7 @@ import {
   Progress,
 } from 'antd'
 import {
-  ExperimentOutlined, ThunderboltOutlined, ReloadOutlined, DatabaseOutlined,
+  ExperimentOutlined, ReloadOutlined, DatabaseOutlined,
   BuildOutlined, AlertOutlined, PlusOutlined, DeleteOutlined, RiseOutlined,
   FallOutlined, RollbackOutlined,
 } from '@ant-design/icons'
@@ -33,7 +33,6 @@ export default function Supervise() {
   const [models, setModels] = useState<any[]>([])
   const [alerts, setAlerts] = useState<any[]>([])
   const [previewDs, setPreviewDs] = useState<any | null>(null)
-  const [scanning, setScanning] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [building, setBuilding] = useState(false)
   const [runningKey, setRunningKey] = useState('')
@@ -91,25 +90,20 @@ export default function Supervise() {
   const onToggle = (r: any, enabled: boolean) => {
     api.put(`/supervise/models/${r.key}`, { enabled }).then(() => message.success('已更新')).catch((e) => message.error(errMsg(e)))
   }
-  const doScan = () => {
-    setScanning(true)
-    api.post('/alerts/scan').then(({ data }) => { message.success(`扫描完成，生成 ${data.generated} 条预警`); loadModels() })
-      .catch((e) => message.error(errMsg(e))).finally(() => setScanning(false))
-  }
   const runModel = async (m: any) => {
     setRunningKey(m.key)
     try {
       const { data } = await api.post(`/supervise/models/${m.key}/run`)
       setRunResult(data)
       const sup = data.suppressed ? `，按误报反馈抑制 ${data.suppressed} 条` : ''
-      message.success(`${data.model}：命中 ${data.total_hits} 条，已写入预警中枢 ${data.upserted} 条${sup}`)
+      message.success(`${data.model}：命中 ${data.total_hits} 条，已写入命中清单 ${data.upserted} 条${sup}`)
       loadAlerts()
     } catch (e) { message.error(errMsg(e)) } finally { setRunningKey('') }
   }
   const delModel = async (m: any) => {
     try {
       await api.delete(`/supervise/models/${m.key}`)
-      message.success(`已删除模型「${m.name}」（已产出的预警保留在预警中枢）`)
+      message.success(`已删除模型「${m.name}」（已产出的命中保留在命中清单）`)
       loadModels()
     } catch (e) { message.error(errMsg(e)) }
   }
@@ -130,7 +124,7 @@ export default function Supervise() {
       })
       message.success(`模型「${data.name}」已建好，可在模型仓库运行`)
       setTab('repo'); loadModels()
-      Modal.confirm({ title: '立即运行该模型？', content: `${data.name} 将执行碰撞并生成预警`, okText: '运行',
+      Modal.confirm({ title: '立即运行该模型？', content: `${data.name} 将执行碰撞并生成命中清单`, okText: '运行',
         onOk: () => runModel(data) })
     } catch (e) { message.error(errMsg(e)) } finally { setBuilding(false) }
   }
@@ -161,8 +155,8 @@ export default function Supervise() {
     <div>
       <PageHeader
         icon={<ExperimentOutlined />}
-        title="大数据监督模型工厂"
-        subtitle="内置规则模型持续运行 · 上传数据集 → 选关联字段与比对规则（交集 / 重复 / 阈值 / 包含）→ 碰撞生成预警 · 支持零代码拖拽建模" />
+        title="数据碰撞"
+        subtitle="上传本部门数据集 → 选关联字段与比对规则（交集 / 重复 / 阈值 / 包含）→ 碰撞生成命中 · 支持零代码拖拽建模 · 数据与结果只归本部门" />
 
       <Tabs activeKey={tab} onChange={setTab} items={[
         {
@@ -239,7 +233,7 @@ export default function Supervise() {
                       onChange={(v) => setF({ ...f, field_b: v })}
                       options={dsCols(f.dataset_b).map((c: string) => ({ label: c, value: c }))} /></Form>
                   )}
-                  <Form item="预警级别"><Select style={{ width: '100%' }} value={f.severity}
+                  <Form item="命中级别"><Select style={{ width: '100%' }} value={f.severity}
                     onChange={(v) => setF({ ...f, severity: v })}
                     options={['高', '中', '低', '提示'].map((x) => ({ label: x, value: x }))} /></Form>
                   <Alert type="info" showIcon style={{ marginTop: 12 }}
@@ -261,7 +255,6 @@ export default function Supervise() {
           children: (
             <Card size="small" extra={
               <Space>
-                <Button type="primary" icon={<ThunderboltOutlined />} loading={scanning} onClick={doScan}>一键扫描（内置模型）</Button>
                 <Button icon={<ReloadOutlined />} onClick={loadModels}>刷新</Button>
               </Space>
             }>
@@ -270,11 +263,11 @@ export default function Supervise() {
           ),
         },
         {
-          key: 'alerts', label: <span><AlertOutlined /> 碰撞预警</span>,
+          key: 'alerts', label: <span><AlertOutlined /> 命中清单</span>,
           children: (
             <Card size="small" extra={<Button icon={<ReloadOutlined />} onClick={loadAlerts}>刷新</Button>}>
               <Table rowKey="id" size="small" dataSource={alerts} pagination={{ pageSize: 10 }}
-                locale={{ emptyText: <Empty description="暂无碰撞预警，请运行自建模型" /> }}
+                locale={{ emptyText: <Empty description="暂无命中，请运行本部门的自建模型" /> }}
                 columns={[
                   { title: '级别', dataIndex: 'level', width: 70, render: (l: string) => <Tag color={LEVEL_COLOR[l] || 'default'}>{l}</Tag> },
                   { title: '标题', dataIndex: 'title', ellipsis: true },
@@ -292,7 +285,7 @@ export default function Supervise() {
           children: (
             <Spin spinning={fbLoading}>
               <Row gutter={[12, 12]} style={{ marginBottom: 12 }}>
-                <Col span={6}><Card size="small"><Statistic title="模型预警总数" value={fbStats?.total_alerts ?? 0} /></Card></Col>
+                <Col span={6}><Card size="small"><Statistic title="命中总数" value={fbStats?.total_alerts ?? 0} /></Card></Col>
                 <Col span={6}><Card size="small"><Statistic title="已人工反馈" value={fbStats?.feedback ?? 0} /></Card></Col>
                 <Col span={6}><Card size="small"><Statistic title="误报" value={fbStats?.false ?? 0}
                   valueStyle={{ color: (fbStats?.false ?? 0) ? '#b45309' : undefined }} /></Card></Col>
@@ -311,7 +304,7 @@ export default function Supervise() {
                     { title: '模型', dataIndex: 'name', ellipsis: true,
                       render: (n: string, r: any) => (
                         <span>{n}<Typography.Text type="secondary" style={{ fontSize: 12, marginLeft: 6 }}>{r.model_key}</Typography.Text></span>) },
-                    { title: '预警数', dataIndex: 'alerts', width: 80 },
+                    { title: '命中数', dataIndex: 'alerts', width: 80 },
                     { title: '已反馈', dataIndex: 'feedback', width: 80 },
                     { title: '误报', dataIndex: 'false', width: 70,
                       render: (v: number) => <span style={{ color: v ? '#b45309' : undefined }}>{v}</span> },
@@ -331,7 +324,7 @@ export default function Supervise() {
               </Card>
               <Card size="small" title={<span><FallOutlined /> 反馈记录</span>}>
                 <Table rowKey="id" size="small" pagination={{ pageSize: 10 }}
-                  locale={{ emptyText: <Empty description="暂无反馈记录，可在「碰撞预警」或预警中枢对模型预警标记误报/属实" /> }}
+                  locale={{ emptyText: <Empty description="暂无反馈记录，可在「命中清单」对命中标记误报 / 属实" /> }}
                   dataSource={fbRows}
                   columns={[
                     { title: '模型', dataIndex: 'model_key', width: 150, ellipsis: true },
@@ -343,7 +336,7 @@ export default function Supervise() {
                     { title: '反馈人', dataIndex: 'by', width: 90 },
                     { title: '时间', dataIndex: 'at', width: 140 },
                     { title: '操作', key: 'op', width: 90, render: (_: any, r: any) => (
-                      <Popconfirm title="撤销该反馈？对应预警将退回待处理，恢复再次产出资格"
+                      <Popconfirm title="撤销该反馈？对应命中将退回待处理，恢复再次产出资格"
                         onConfirm={async () => {
                           try {
                             await api.delete(`/alerts/${r.alert_id}/feedback`)
@@ -379,7 +372,7 @@ export default function Supervise() {
         <Drawer title={`碰撞结果 · ${runResult.model}`} open={!!runResult} width={620}
           onClose={() => setRunResult(null)}>
           <Statistic title="命中条数" value={runResult.total_hits} />
-          <Statistic title="写入预警中枢" value={runResult.upserted} style={{ marginTop: 8 }} />
+          <Statistic title="写入命中清单" value={runResult.upserted} style={{ marginTop: 8 }} />
           <Typography.Title level={5} style={{ marginTop: 12 }}>命中样例</Typography.Title>
           <Table rowKey={(_: any, i?: number) => String(i ?? 0)} size="small" pagination={false}
             columns={[{ title: '姓名', dataIndex: 'name', width: 90, render: (v: string) => v || '—' }, { title: '关联键（脱敏）', dataIndex: 'key', width: 170 }, { title: '说明', dataIndex: 'reason', ellipsis: true }]}

@@ -22,7 +22,7 @@ class UserCreate(BaseModel):
     username: str
     password: str
     real_name: str = ""
-    role: str = "banan"
+    role: str = "staff"
     dept_id: int | None = None
 
 class AskIn(BaseModel):

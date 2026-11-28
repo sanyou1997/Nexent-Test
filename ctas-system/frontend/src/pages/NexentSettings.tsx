@@ -6,6 +6,7 @@ import { ApiOutlined, CheckCircleFilled, CloseCircleFilled, SaveOutlined, Thunde
 import { api, errMsg } from '../api/client'
 import { NexentAgent, invalidateNexentCache, fetchNexentStatus } from '../api/nexent'
 import SceneAgentsCard from '../components/nexent/SceneAgentsCard'
+import DeptTenantsCard from '../components/nexent/DeptTenantsCard'
 
 interface Settings {
   enabled: boolean
@@ -157,6 +158,7 @@ export default function NexentSettings() {
         </Col>
       </Row>
       <SceneAgentsCard agents={agents} />
+      <DeptTenantsCard />
     </div>
   )
 }

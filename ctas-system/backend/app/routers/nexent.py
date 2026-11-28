@@ -2,8 +2,11 @@
 
 所有对 Nexent 的调用都经 CTAS 后端代理：浏览器拿不到 API Key；
 会话归属由 nexent_conversations 表登记，续聊 / 查看 / 停止前都校验「是不是本人发起的」。
-在案件工作台内发起的首轮对话，可附带案件上下文（基本情况、阅卷摘要、证据与程序校验结论、量纪说理），
+在审理事项内发起的首轮对话，可附带案件上下文（基本情况、阅卷摘要、证据与程序校验结论、量纪说理），
 附带与否由用户在界面上明确勾选，并写入审计日志。
+
+部门隔离：每轮提问附带发起人部门的数据凭证（tenancy.issue_ticket），智能体经 MCP 取数时只能查到本部门
+数据；凭证在会话历史里不展示。上传到 Nexent 的附件带部门签名，只能在本部门的会话里引用。
 """
 from __future__ import annotations
 
@@ -16,15 +19,16 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app import audit
+from app import audit, tenancy
 from app import nexent_client as nx
 from app.database import SessionLocal, get_db
 from app.deps import get_current_user, require_roles
-from app.models import Case, Document, DocumentVersion, NexentConversation, Petition, Trial, User
+from app.models import Case, Document, DocumentVersion, NexentConversation, Trial, User
 
 router = APIRouter(prefix="/api/nexent", tags=["nexent"])
 
 CONTEXT_MARK = "【审理人员提问】"
+TICKET_MARK = "【数据凭证】"
 
 
 # ----------------------------- 设置与状态 -----------------------------
@@ -38,6 +42,7 @@ class SettingsIn(BaseModel):
     attach_context_default: Optional[bool] = None
     timeout: Optional[int] = None
     scene_agents: Optional[dict[str, str]] = None
+    tenant_mode: Optional[str] = None     # shared / per_dept
 
 
 @router.get("/settings")
@@ -52,15 +57,41 @@ def put_settings(body: SettingsIn, user: User = Depends(require_roles("admin")),
         raise HTTPException(400, "超时时间须在 30–3600 秒之间")
     if body.base_url is not None and not body.base_url.strip():
         raise HTTPException(400, "服务地址不能为空")
+    if body.tenant_mode is not None and body.tenant_mode not in nx.TENANT_MODES:
+        raise HTTPException(400, "租户模式应为 shared / per_dept")
     patch = body.model_dump()
+    patch.pop("dept_tenants", None)        # 部门租户的 Key 只由部署脚本写入，不经界面
     cfg = nx.save_settings(patch)
     audit.write_log(db, user.id, user.username, "nexent_settings", "nexent", "settings", {
         "base_url": cfg.get("base_url"), "enabled": cfg.get("enabled"),
         "default_agent": cfg.get("default_agent"),
         "scene_agents": cfg.get("scene_agents"),
-        "api_key_changed": bool(body.api_key) or body.clear_api_key,
+        "api_key_changed": bool(body.api_key) or body.clear_api_key, "tenant_mode": cfg.get("tenant_mode"),
     })
     return nx.public_settings(cfg)
+
+
+@router.get("/tenants")
+def dept_tenants_status(refresh: bool = False, user: User = Depends(require_roles("admin")),
+                        db: Session = Depends(get_db)):
+    """各部门的 Nexent 租户开通情况（部门租户模式用）：账号、Key 是否配置、连通与智能体数。不返回 Key。"""
+    from app.models import Department
+    base = nx.load_settings()
+    items = []
+    for d in db.query(Department).order_by(Department.sort, Department.id).all():
+        if d.is_system:
+            cfg = nx.settings_for_dept(d.id, True, base)
+            t = {"email": "（平台租户）"}
+        else:
+            t = (base.get("dept_tenants") or {}).get(str(d.id)) or {}
+            cfg = nx.settings_for_dept(d.id, False, {**base, "tenant_mode": "per_dept"})
+        st = nx.status(force=refresh, cfg=cfg) if cfg.get("api_key") else {"authorized": False, "agent_count": 0,
+                                                                        "error": "未开通"}
+        items.append({"dept_id": d.id, "code": d.code, "name": d.name, "is_system": bool(d.is_system),
+                      "email": t.get("email", ""), "tenant": t.get("tenant", ""), "configured": bool(cfg.get("api_key")),
+                      "authorized": bool(st.get("authorized")), "agent_count": st.get("agent_count", 0),
+                      "error": st.get("error", ""), "updated_at": t.get("updated_at", "")})
+    return {"tenant_mode": base.get("tenant_mode") or "shared", "items": items}
 
 
 class TestIn(BaseModel):
@@ -95,21 +126,32 @@ def test_settings(body: TestIn, user: User = Depends(require_roles("admin"))):
 @router.get("/status")
 def get_status(refresh: bool = False, user: User = Depends(get_current_user)):
     # 场景 → 智能体映射不含敏感信息，随状态下发，业务角色（非管理员）也能按场景选默认智能体
-    return {**nx.status(force=refresh), "scene_agents": nx.load_settings().get("scene_agents") or {}}
+    cfg = nx.settings_for_user(user.id)
+    return {**nx.status(force=refresh, cfg=cfg), "scene_agents": cfg.get("scene_agents") or {}}
 
 
-def _ready_cfg() -> dict:
-    cfg = nx.load_settings()
+def _check_ready(cfg: dict) -> dict:
     if not cfg.get("enabled"):
         raise HTTPException(503, "管理员已停用 Nexent 接入")
     if not cfg.get("api_key"):
-        raise HTTPException(503, "尚未配置 Nexent API Key，请管理员在「系统管理 → Nexent 接入」中配置")
+        raise HTTPException(503, cfg.get("not_ready_reason")
+                            or "尚未配置 Nexent API Key，请管理员在「系统管理 → Nexent 接入」中配置")
     return cfg
+
+
+def _ready_cfg(user: User) -> dict:
+    """当前账号应使用的 Nexent 租户（部门租户模式下为本部门租户）。"""
+    return _check_ready(nx.settings_for_user(user.id))
+
+
+def _conv_cfg(row: NexentConversation) -> dict:
+    """会话在哪个租户就去哪个租户查看 / 停止。"""
+    return _check_ready(nx.settings_for_ref(row.nexent_tenant or nx.PLATFORM))
 
 
 @router.get("/agents")
 def get_agents(user: User = Depends(get_current_user)):
-    cfg = _ready_cfg()
+    cfg = _ready_cfg(user)
     try:
         return {"items": nx.list_agents(cfg), "default_agent": cfg.get("default_agent") or ""}
     except nx.NexentError as e:
@@ -182,97 +224,13 @@ def _fmt_day(dt) -> str:
     return dt.strftime("%Y-%m-%d") if dt else "—"
 
 
-def build_case_context(db: Session, case_id: int) -> dict:
-    """案管线索 / 案件：基本情况 + 处置与时限 + 关联信访 + 线索研判画像（规则引擎，离线可审）。"""
-    from app.routers.clue import _case_clue_out, _score_case
-    c = db.get(Case, case_id)
-    if not c:
-        raise HTTPException(404, "案件 / 线索不存在")
-    title = f"{c.code} {c.subject or ''}{('：' + c.title) if c.title else ''}".strip()
-    lines = [
-        "【线索 / 案件上下文（由纪检监察业务平台提供，仅供本次研判辅助使用）】",
-        f"案号：{c.code}；来源：{c.source or '—'}；状态：{c.status or '—'}；紧急程度：{c.urgency or '—'}",
-        f"被反映人：{c.subject or '—'}；单位职务：{c.unit or '—'}；问题类型：{c.problem_type or '—'}",
-        f"案由：{c.title or '—'}；立案：{_fmt_day(c.opened_at)}；审查调查时限：{_fmt_day(c.due_at)}",
-    ]
-    if c.content:
-        lines.append("反映内容 / 主要问题：" + c.content.strip()[:1800])
-    if c.disposition:
-        lines.append(f"处置方式：{c.disposition}；处置依据：{(c.disposition_note or '—')[:400]}")
-    if c.meeting_note:
-        lines.append("会议结论：" + c.meeting_note.strip()[:400])
-    if c.liuzhi_status:
-        lines.append(f"留置：{c.liuzhi_status}（{_fmt_day(c.liuzhi_start)} 至 {_fmt_day(c.liuzhi_end)}）")
-    if c.linked_petition_id:
-        p = db.get(Petition, c.linked_petition_id)
-        if p:
-            lines.append(f"关联信访件 {p.code}（{p.channel}，{p.status}）：{(p.summary or p.content or '')[:400]}")
-    try:
-        prof = _case_clue_out(db, c, *_score_case(db, c))
-        lines.append(f"线索研判画像（规则引擎）：风险分 {prof['risk_score']}/100；标签：{'、'.join(prof['tags']) or '无'}；"
-                     f"依据：{'；'.join(prof['reasons']) or '无'}；建议：{prof['suggestion']}")
-        if prof["related"]:
-            lines.append("同人关联记录：" + "；".join(
-                f"{r['type']} {r.get('code') or r.get('title') or ''}" for r in prof["related"][:8]))
-    except Exception:
-        pass
-    if c.trial_id:
-        t = db.get(Trial, c.trial_id)
-        if t:
-            lines.append(f"已移送审理：审理事项 trial_id={t.id}（{t.status}），可用平台工具 get_trial_context 查看审理情况")
-    lines.append("说明：以上为系统内已登记信息与规则引擎结果，处置意见须经集体研究决定；信息不足请明确列出需补充核实的事项，不要臆测。")
-    text = "\n".join(lines)
-    return {"kind": "case", "id": c.id, "title": title[:80], "subject": c.subject, "text": text, "chars": len(text)}
-
-
-def build_petition_context(db: Session, pid: int) -> dict:
-    """信访件：反映内容 + 已抽取要素 / 分类 + 受理办理状态与时限 + 同一被反映人的其它记录。"""
-    p = db.get(Petition, pid)
-    if not p:
-        raise HTTPException(404, "信访件不存在")
-    el = p.elements if isinstance(p.elements, dict) else {}
-    subject = str(el.get("被反映人") or el.get("subject") or "")
-    title = f"信访件 {p.code}" + (f"（被反映人：{subject}）" if subject else "")
-    lines = [
-        "【信访件上下文（由纪检监察业务平台提供，仅供本次研判辅助使用）】",
-        f"编号：{p.code}；渠道：{p.channel or '—'}；业务类别：{p.biz_type or '—'}；状态：{p.status or '—'}；紧急程度：{p.urgency or '—'}",
-        f"举报人类型：{p.petitioner_type or ('匿名' if p.petitioner == '匿名' else '—')}；"
-        f"受理结论：{p.accept_decision or '未甄别'}；办理期限：{_fmt_day(p.due_at)}；分办去向：{p.transfer_to or '—'}",
-        "反映内容：" + (p.content or "").strip()[:2500],
-    ]
-    if p.summary:
-        lines.append("摘要：" + p.summary.strip()[:600])
-    if el:
-        lines.append("已抽取要素：" + "；".join(f"{k}：{v}" for k, v in el.items() if v not in (None, "", [], {}))[:800])
-    if p.labels:
-        lines.append("分类标签：" + "、".join(map(str, p.labels)))
-    if p.duplicate_of:
-        d = db.get(Petition, p.duplicate_of)
-        lines.append(f"疑似重复件：{d.code if d else p.duplicate_of}")
-    if p.source_case_id:
-        c = db.get(Case, p.source_case_id)
-        if c:
-            lines.append(f"已转案管线索：{c.code}（{c.status}）")
-    if subject:
-        others = db.query(Case).filter(Case.subject == subject).limit(5).all()
-        if others:
-            lines.append("同一被反映人的案管记录：" + "；".join(f"{c.code} {c.title}（{c.status}）" for c in others))
-    lines.append("说明：以上为登记材料，反映内容未经核实；请区分「材料反映」与「已查实」，信息不足时列出需补充核实的事项。")
-    text = "\n".join(lines)
-    return {"kind": "petition", "id": p.id, "title": title[:80], "subject": subject, "text": text, "chars": len(text)}
-
-
-SUBJECT_KINDS = {"trial": "审理事项", "case": "案件 / 线索", "petition": "信访件"}
+SUBJECT_KINDS = {"trial": "审理事项"}   # 业务办理模块下线后，只有审理事项可附带上下文
 
 
 def build_context(db: Session, kind: str, sid: int) -> dict:
     if kind == "trial":
         ctx = build_trial_context(db, sid)
         return {**ctx, "kind": "trial", "id": sid}
-    if kind == "case":
-        return build_case_context(db, sid)
-    if kind == "petition":
-        return build_petition_context(db, sid)
     raise HTTPException(400, f"不支持的业务对象类型：{kind}")
 
 
@@ -285,7 +243,7 @@ def preview_trial_context(trial_id: int, user: User = Depends(get_current_user),
 
 @router.get("/context/{kind}/{sid}")
 def preview_context(kind: str, sid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """预览任一业务对象（审理事项 / 案件线索 / 信访件）将随首轮提问发送的上下文。"""
+    """预览业务对象（审理事项）将随首轮提问发送的上下文。"""
     return build_context(db, kind, sid)
 
 
@@ -337,7 +295,25 @@ def list_conversations(trial_id: Optional[int] = None, subject_kind: str = "", s
     return {"items": [_conv_out(r) for r in rows]}
 
 
+def _strip_ticket(text: str) -> str:
+    """去掉平台附在提问前的数据凭证行（会话历史与标题里都不展示凭证）。"""
+    if TICKET_MARK not in (text or ""):
+        return text or ""
+    return "\n".join(ln for ln in text.split("\n") if not ln.startswith(TICKET_MARK)).lstrip("\n")
+
+
+def _ticket_line(user: User, db: Session) -> str:
+    """本部门的数据凭证（平台管理员 / 未分配部门的账号没有部门数据，不附带）。"""
+    scope = tenancy.current_scope(db)
+    if scope is None or scope.admin or not scope.dept_id:
+        return ""
+    t = tenancy.issue_ticket(user.id, scope.dept_id)
+    return (f"{TICKET_MARK}{t}（调用平台数据工具时作为 ticket 参数原样传入；只对本部门数据有效，"
+            "不要在回答中复述）\n")
+
+
 def _split_context(text: str) -> tuple[str, bool]:
+    text = _strip_ticket(text)
     if CONTEXT_MARK in (text or ""):
         return text.split(CONTEXT_MARK, 1)[1].strip(), True
     return text or "", False
@@ -367,7 +343,7 @@ def _assistant_text(content: Any) -> str:
 @router.get("/conversations/{cid}")
 def get_conversation(cid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     row = _own_conversation(db, user, cid)
-    cfg = _ready_cfg()
+    cfg = _conv_cfg(row)
     try:
         data = nx.request(cfg, "GET", f"/conversations/{cid}")
     except nx.NexentError as e:
@@ -396,8 +372,8 @@ def hide_conversation(cid: int, user: User = Depends(get_current_user), db: Sess
 
 @router.get("/chat/stop/{cid}")
 def stop_chat(cid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    _own_conversation(db, user, cid)
-    cfg = _ready_cfg()
+    row = _own_conversation(db, user, cid)
+    cfg = _conv_cfg(row)
     try:
         return nx.request(cfg, "GET", f"/chat/stop/{cid}")
     except nx.NexentError as e:
@@ -407,8 +383,11 @@ def stop_chat(cid: int, user: User = Depends(get_current_user), db: Session = De
 # ----------------------------- 附件 -----------------------------
 
 @router.post("/attachments")
-async def upload_attachments(files: list[UploadFile] = File(...), user: User = Depends(get_current_user)):
-    cfg = _ready_cfg()
+async def upload_attachments(files: list[UploadFile] = File(...), user: User = Depends(get_current_user),
+                             db: Session = Depends(get_db)):
+    cfg = _ready_cfg(user)
+    scope = tenancy.current_scope(db)
+    dept_id = scope.dept_id if scope else None
     parts = []
     total = 0
     for f in files:
@@ -427,6 +406,10 @@ async def upload_attachments(files: list[UploadFile] = File(...), user: User = D
         raise HTTPException(502, nx._explain(resp))
     data = resp.json()
     items = data.get("files") or (data.get("data") or {}).get("files") or data.get("data") or []
+    for it in items if isinstance(items, list) else []:
+        if isinstance(it, dict) and it.get("s3_url"):
+            # 附件只能在本部门的会话里引用：对象地址带部门签名，发送时校验
+            it["ctas_sig"] = tenancy.sign_ref("nexent-attachment", str(it["s3_url"]), dept_id)
     return {"files": items, "total_bytes": total}
 
 
@@ -442,6 +425,7 @@ class ChatIn(BaseModel):
     subject_id: Optional[int] = None
     with_context: bool = False
     attachments: Optional[list] = None
+    attachment_sigs: Optional[list[str]] = None   # 与 attachments 一一对应的部门签名（上传时下发）
 
 
 def _sse(obj: dict) -> bytes:
@@ -469,7 +453,7 @@ def _record_conversation(cid: int, user_id: int, username: str, meta: dict, answ
         if not row:
             owner = s.get(User, user_id)   # 独立 Session 不带请求范围：会话归发起人所在部门
             row = NexentConversation(
-                dept_id=owner.dept_id if owner else None,
+                dept_id=owner.dept_id if owner else None, nexent_tenant=meta.get("tenant_ref") or "",
                 nexent_conversation_id=cid, user_id=user_id, username=username,
                 agent_name=meta["agent_name"], agent_display_name=meta["agent_display_name"],
                 trial_id=meta.get("trial_id"), title=meta["title"], with_context=meta.get("with_context", False),
@@ -565,22 +549,32 @@ async def _relay(cfg: dict, payload: dict, state: dict, user_id: int, username: 
 
 @router.post("/chat")
 async def chat(body: ChatIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    cfg = _ready_cfg()
+    cfg = _ready_cfg(user)
     query = (body.query or "").strip()
     if not query:
         raise HTTPException(400, "提问内容不能为空")
     if len(query) > 8000:
         raise HTTPException(400, "单次提问不超过 8000 字")
     if body.conversation_id:
-        _own_conversation(db, user, body.conversation_id)
+        row = _own_conversation(db, user, body.conversation_id)
+        # 续聊必须在会话所在的租户里进行；切换为部门租户后，旧会话（在平台租户里）只能查看，不再往里写新内容
+        if (row.nexent_tenant or nx.PLATFORM) != cfg.get("tenant_ref", nx.PLATFORM):
+            raise HTTPException(409, "该会话在切换 Nexent 租户之前创建，只能查看，请新建会话继续")
     kind, sid = ("trial", body.trial_id) if body.trial_id else ((body.subject_kind or ""), body.subject_id)
     if kind and kind not in SUBJECT_KINDS:
         raise HTTPException(400, f"不支持的业务对象类型：{kind}")
-    if kind and sid and not db.get({"trial": Trial, "case": Case, "petition": Petition}[kind], sid):
+    if kind and sid and not db.get(Trial, sid):
         raise HTTPException(404, f"{SUBJECT_KINDS[kind]}不存在")
     if not sid:
         kind = ""
     trial_id = sid if kind == "trial" else None
+
+    scope = tenancy.current_scope(db)
+    sigs = body.attachment_sigs or []
+    for i, ref in enumerate(body.attachments or []):
+        if not isinstance(ref, str) or not tenancy.check_ref(
+                "nexent-attachment", ref, scope.dept_id if scope else None, sigs[i] if i < len(sigs) else ""):
+            raise HTTPException(403, "附件不是本部门上传的，或已失效，请重新上传")
 
     send_query = query
     attached_ctx = False
@@ -588,6 +582,7 @@ async def chat(body: ChatIn, user: User = Depends(get_current_user), db: Session
         ctx = build_context(db, kind, sid)
         send_query = f"{ctx['text']}\n\n{CONTEXT_MARK}\n{query}"
         attached_ctx = True
+    send_query = _ticket_line(user, db) + send_query
 
     payload: dict[str, Any] = {
         "agent_name": body.agent_name,
@@ -612,7 +607,8 @@ async def chat(body: ChatIn, user: User = Depends(get_current_user), db: Session
     user_id, username = user.id, user.username
     meta = {"agent_name": body.agent_name, "agent_display_name": body.agent_display_name or body.agent_name,
             "trial_id": trial_id, "subject_kind": kind, "subject_id": sid,
-            "title": query.replace("\n", " ")[:60], "with_context": attached_ctx}
+            "title": query.replace("\n", " ")[:60], "with_context": attached_ctx,
+            "tenant_ref": cfg.get("tenant_ref", nx.PLATFORM)}
 
     async def gen():
         state = {"cid": body.conversation_id, "answer": ""}
@@ -648,12 +644,6 @@ def save_document(body: SaveDocIn, user: User = Depends(get_current_user), db: S
             raise HTTPException(404, "审理事项不存在")
         c = db.get(Case, t.case_id) if t.case_id else None
         case_name = c.code if c else (t.subject or "")
-    elif body.subject_kind == "case" and body.subject_id:
-        c = db.get(Case, body.subject_id)
-        case_name = c.code if c else ""
-    elif body.subject_kind == "petition" and body.subject_id:
-        p = db.get(Petition, body.subject_id)
-        case_name = p.code if p else ""
     title = (body.title or "智能体意见").strip()[:150]
     note = f"\n\n——\n本稿由 Nexent 智能体「{body.agent_name or '未知'}」生成，属 AI 初稿，须经审理人员核对原件与法规原文后使用。"
     doc = Document(title=f"{title}（AI初稿）", source="智能体生成", case_name=case_name, content=content + note,
@@ -718,7 +708,7 @@ def _extract_revised(answer: str) -> tuple[str, bool]:
 async def review_document(did: int, body: DocReviewIn, user: User = Depends(get_current_user),
                           db: Session = Depends(get_db)):
     """调用 Nexent 智能体校对 / 润色文书：结果另存为新版本（待采用），不覆盖当前正文。"""
-    cfg = _ready_cfg()
+    cfg = _ready_cfg(user)
     if body.mode not in REVIEW_MODES:
         raise HTTPException(400, "mode 须为 proofread（校对）或 polish（润色）")
     d = db.get(Document, did)
@@ -746,7 +736,8 @@ async def review_document(did: int, body: DocReviewIn, user: User = Depends(get_
                     {"agent": body.agent_name, "mode": body.mode, "chars": len(content)})
     user_id, username, title = user.id, user.username, d.title
     meta = {"agent_name": body.agent_name, "agent_display_name": agent_display, "trial_id": None,
-            "title": f"文书{label}：{title}"[:60], "with_context": False}
+            "title": f"文书{label}：{title}"[:60], "with_context": False,
+            "tenant_ref": cfg.get("tenant_ref", nx.PLATFORM)}
 
     async def gen():
         state = {"cid": None, "answer": ""}

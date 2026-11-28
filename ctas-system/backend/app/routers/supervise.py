@@ -1,6 +1,6 @@
-"""大数据监督模型工厂：模型目录（启用/阈值/严重级别配置）。
+"""数据碰撞（工具）：本部门上传的数据集 → 自建碰撞模型（单算子 / 拖拽管线）→ 命中清单。
 
-检测器逻辑见 backend/app/supervise.py 注册表；本路由只负责"工厂化"管理配置。
+数据集、模型、命中与误报反馈都只归本部门（ORM 层隔离，见 app/tenancy.py）。
 """
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -48,34 +48,15 @@ def _model_out(m: SuperviseModel) -> dict:
 
 @router.get("/models")
 def list_models(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """模型目录：注册表（内置检测器）与数据库配置合并返回。"""
-    cfgs = {m.key: m for m in db.query(SuperviseModel).all()}
-    out = []
-    # 注册表有的，优先返回库里配置；库里没有则给默认
-    for key, spec in MODELS.items():
-        if key in cfgs:
-            out.append(_model_out(cfgs[key]))
-        else:
-            out.append({
-                "key": key, "name": spec["name"], "category": spec["category"],
-                "description": spec["description"], "enabled": True,
-                "severity": spec["default_severity"], "threshold": spec["default_threshold"],
-                "builtin": True, "note": "", "has_detector": True,
-            })
-    # 库里有但注册表已移除的（orphan），也返回便于清理
-    for key, m in cfgs.items():
-        if key not in MODELS:
-            out.append(_model_out(m))
-    # 用户自建碰撞模型（builtin=False）一律返回
-    for m in db.query(SuperviseModel).filter(SuperviseModel.builtin == False).all():
-        if m.key not in cfgs:
-            out.append(_model_out(m))
-    return out
+    """本部门自建的碰撞模型（内置业务检测器已随业务模块下线）。"""
+    rows = (db.query(SuperviseModel).filter(SuperviseModel.builtin.is_(False))
+            .order_by(SuperviseModel.id.desc()).all())
+    return [_model_out(m) for m in rows]
 
 
 @router.delete("/models/{key}")
 def delete_model(key: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """删除用户自建模型（内置模型只能停用不能删除）；已产出的预警保留在预警中枢，留痕可追溯。"""
+    """删除用户自建模型（内置模型只能停用不能删除）；已产出的命中保留在命中清单，留痕可追溯。"""
     m = db.query(SuperviseModel).filter(SuperviseModel.key == key).first()
     if not m:
         raise HTTPException(404, "模型不存在")
@@ -316,7 +297,7 @@ def dry_run_model(key: str, db: Session = Depends(get_db), user: User = Depends(
 
 @router.post("/models/{key}/run")
 def run_user_model(key: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """执行用户自建模型：单算子碰撞（旧）或算子管线（新）→ 命中即 upsert 进预警中枢。
+    """执行用户自建模型：单算子碰撞（旧）或算子管线（新）→ 命中即 upsert 进本部门命中清单。
 
     误报反馈闭环：该模型下已被人工判「误报」的对象直接跳过（不新建、不复活），
     让误报反馈真正收敛模型的重复打扰。

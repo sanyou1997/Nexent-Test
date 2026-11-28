@@ -61,9 +61,9 @@ def profile(db: Session, user: User, scope: tenancy.Scope) -> dict:
         "id": user.id, "username": user.username, "real_name": user.real_name, "role": user.role,
         "dept_id": user.dept_id, "dept_name": dept.name if dept else "",
         "modules": None if scope.modules is None else sorted(scope.modules),
-        "data_scope": "all" if scope.dept_ids is None else (dept.data_scope if dept else "self"),
-        "data_scope_label": "全部部门" if scope.dept_ids is None else
-        tenancy.DATA_SCOPES.get(dept.data_scope if dept else "self", "本部门"),
+        # v3：部门之间数据完全隔离，没有跨部门数据范围；平台管理员只看平台共享内容与系统管理数据
+        "data_scope": "platform" if scope.admin else "self",
+        "data_scope_label": "平台管理（不含各部门数据）" if scope.admin else ("本部门" if dept else "未分配部门"),
     }
 
 

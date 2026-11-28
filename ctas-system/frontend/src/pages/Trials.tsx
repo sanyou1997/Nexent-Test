@@ -422,7 +422,6 @@ export default function Trials() {
   const [loading, setLoading] = useState(false)
   const [stats, setStats] = useState<any>(null)
   const [statsLoading, setStatsLoading] = useState(false)
-  const [cases, setCases] = useState<any[]>([])
   const [fStatus, setFStatus] = useState('')
   const [overdueOnly, setOverdueOnly] = useState(false)
   const [searchInput, setSearchInput] = useState('')
@@ -852,10 +851,6 @@ export default function Trials() {
   }
 
   function openCreate() {
-    api.get('/cases?per_page=200').then(({ data }) => {
-      const list = Array.isArray(data) ? data : (data.items || [])
-      setCases(list.filter((c: any) => ['已立案', '初核中', '已处置'].includes(c.status)))
-    }).catch(() => setCases([]))
     setCreateOpen(true)
   }
 
@@ -2026,12 +2021,6 @@ export default function Trials() {
           <Form.Item label="简要案情" name="brief">
             <TextArea rows={3} placeholder="主要违纪事实概述" /></Form.Item>
           <Form.Item label="事项标题" name="title"><Input placeholder="留空则自动生成（被审查人+涉嫌违纪案审理）" /></Form.Item>
-          {cases.length > 0 && (
-            <Form.Item label="关联全业务案件（可选）" name="case_id">
-              <Select showSearch allowClear optionFilterProp="label" placeholder="已接入全业务案件时可关联，否则留空独立建档"
-                options={cases.map((c: any) => ({ label: `${c.code} ${c.subject}`, value: c.id }))} />
-            </Form.Item>
-          )}
         </Form>
       </Modal>
 

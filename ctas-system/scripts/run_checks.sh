@@ -2,7 +2,7 @@
 # 全模块功能检查 + 审理引擎自检：在一次性克隆库上运行，不触碰业务库。
 #   1) ctas-db 内把业务库 ctas 克隆为 ctas_check（pg_dump | psql，业务库在线也可克隆）
 #   2) 把 testdata/ 拷入 ctas 容器，分别运行 platform_check.py（全模块）、ctas_selfcheck.py（审理引擎 107 项）
-#      与 tenancy_check.py（部门隔离：模块把关 / 数据隔离 / 移交授权 / 数据范围 / MCP 部门令牌）
+#      与 tenancy_check.py（部门隔离：部门布局 / 业务模块下线 / 各工具数据与过程结果隔离 / 共享内容只读 / 数据凭证）
 #   3) 删除克隆库；结果 JSON 拷回 scripts/platform_check.json
 # 用法：sh scripts/run_checks.sh [platform|selfcheck|tenancy|all]（默认 all）
 # 说明：检查会真实调用 OCR / ASR / Nexent 场景智能体（产生少量 Nexent 会话与调用记录），耗时约 5–10 分钟。
@@ -15,26 +15,28 @@ echo "[1/4] 克隆业务库 → ctas_check ..."
 $X docker exec ctas-db sh -c 'dropdb -U ctas --if-exists ctas_check && createdb -U ctas ctas_check && pg_dump -U ctas ctas | psql -q -U ctas -d ctas_check >/dev/null'
 trap '$X docker exec ctas-db dropdb -U ctas --if-exists ctas_check >/dev/null 2>&1 || true' EXIT
 
-# 检查用演示账号登录。正式环境按要求改过演示账号密码、停用了账号或部门后，只在克隆库里把它们恢复为默认，业务库不受影响
+# 检查用演示账号登录。正式环境按要求改过演示账号密码、停用了账号或部门后，只在克隆库里把它们恢复为默认，业务库不受影响。
+# 克隆库先按新代码完成部门布局迁移（tenancy.bootstrap，幂等），再恢复演示账号
 echo "      克隆库内恢复演示账号（默认密码、启用、默认部门）..."
 $X docker exec -i -w /app ctas sh -c 'DATABASE_URL="${DATABASE_URL%/ctas}/ctas_check" python -' <<'PY'
 import os
 assert os.environ["DATABASE_URL"].endswith("/ctas_check"), "只允许在克隆库上运行"
-from app.database import SessionLocal
+from app import tenancy
+from app.database import Base, SessionLocal, engine
 from app.models import Department, User
 from app.security import hash_password
 from app.seed import USERS
-from app.tenancy import ROLE_DEFAULT_DEPT
 
-B = {"tenancy_bypass": True}
+Base.metadata.create_all(bind=engine)
 db = SessionLocal()
-depts = {d.code: d for d in db.query(Department).execution_options(**B)}
-for username, password, real_name, role in USERS:
-    u = db.query(User).execution_options(**B).filter(User.username == username).first()
+tenancy.bootstrap(db)
+depts = {d.code: d for d in db.query(Department)}
+for username, password, real_name, role, code in USERS:
+    u = db.query(User).filter(User.username == username).first()
     if u is None:
         u = User(username=username, real_name=real_name)
         db.add(u)
-    d = depts.get(ROLE_DEFAULT_DEPT.get(role))
+    d = depts.get(code)
     u.password_hash, u.role, u.is_active = hash_password(password), role, True
     if d is not None:
         u.dept_id, d.enabled = d.id, True

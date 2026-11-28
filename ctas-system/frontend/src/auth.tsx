@@ -10,16 +10,19 @@ export interface CurrentUser {
   dept_name?: string
   /** 部门开通的功能模块；null = 全部（平台管理员） */
   modules?: string[] | null
+  /** self = 本部门（部门之间数据完全隔离）；platform = 平台管理员（看不到各部门数据） */
   data_scope?: string
   data_scope_label?: string
 }
 
 export const ROLE_NAMES: Record<string, string> = {
-  admin: '平台管理员', xinfang: '信访岗', banan: '办案岗', shenli: '审理岗',
+  admin: '平台管理员', staff: '业务人员',
+  // 旧版岗位（升级时已并为业务人员），仅用于缓存的旧登录态显示
+  xinfang: '业务人员', banan: '业务人员', shenli: '业务人员',
 }
 
 /** 系统管理类页面：仅平台管理员 */
-export const SYSTEM_MODULES = ['data-intake', 'audit', 'departments', 'users', 'nexent-settings', 'recognition-settings']
+export const SYSTEM_MODULES = ['audit', 'departments', 'users', 'nexent-settings', 'recognition-settings']
 
 /** 当前账号能否使用某功能模块（模块键 = 路由首段，如 petitions / trials） */
 export function canUseModule(user: CurrentUser | null, key: string): boolean {

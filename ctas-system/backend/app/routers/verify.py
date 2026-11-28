@@ -347,77 +347,19 @@ def verify(data: VerifyIn, db: Session = Depends(get_db),
 
 
 def _auto_fix(content: str) -> tuple[str, list[dict]]:
-    """一键修正：仅做确定性、零语义风险的排版/标点/规范表述修正，绝不改动措辞含义。
+    """一键修正：只做确定性修正（标点、省略号、括号引号、上下文足以确定的用词），不改措辞含义。
 
-    覆盖：英文标点转中文、英文引号配对、标点堆叠去重、省略号规范、时间范围一字线、
-    上下文规则（的→得/地、截止→截至、必需→必须、处于→处以、反应→反映、权利→权力）。
-    注：错别字词典修正不在此处（错别字校对已隐藏），避免无提示改动正文。
+    规则与公文规范化工作台共用（app.gongwen_std）。的 / 地 / 得 这类要理解语义才能判断的，
+    只在校验结果里提示，不自动改（如「全面的分析」用「的」是对的）。
     """
-    fixes: list[dict] = []
-    out = content
-
-    # 1) 中文语境英文标点 -> 中文全角
-    ptable = {",": "，", ";": "；", ":": "：", "?": "？", "!": "！"}
-    new, n = re.subn(rf"(?<=[\u4e00-\u9fff])[ \t]*([,;:?!])[ \t]*(?=[\u4e00-\u9fff])",
-                     lambda m: ptable[m.group(1)], out)
-    if n:
-        fixes.append({"type": "标点", "desc": "英文标点（, ; : ? !）转为中文全角", "count": n})
-        out = new
-    new, n = re.subn(rf"(?<=[\u4e00-\u9fff])[.](?=[\u4e00-\u9fff]|$)", "。", out)
-    if n:
-        fixes.append({"type": "标点", "desc": "英文句点「.」转为中文「。」", "count": n})
-        out = new
-
-    # 2) 英文双引号配对 -> 中文引号
-    if '"' in out:
-        parts = out.split('"')
-        f = parts[0]
-        for i in range(1, len(parts)):
-            f += ("“" if i % 2 == 1 else "”") + parts[i]
-        fixes.append({"type": "标点", "desc": "英文双引号转为中文引号“…”", "count": out.count('"')})
-        out = f
-
-    # 3) 标点堆叠去重
-    new, n = re.subn(r"([，。；：、！？])\1+", r"\1", out)
-    if n:
-        fixes.append({"type": "标点", "desc": "去除重复标点（如“。。”）", "count": n})
-        out = new
-    new, n = re.subn(r"[。；：][，]|[，][。；：]", lambda m: m.group(0)[0], out)
-    if n:
-        fixes.append({"type": "标点", "desc": "修正标点堆叠（如“，。”）", "count": n})
-        out = new
-
-    # 4) 省略号规范
-    new, n = re.subn(r"\.{2,}|…(?!…)", "……", out)
-    if n:
-        fixes.append({"type": "标点", "desc": "规范省略号为「……」", "count": n})
-        out = new
-
-    # 5) 时间范围一字线
-    new, n = re.subn(r"(\d+\s*[年月日])\s*[-–]\s*(?=\d)", r"\1—", out)
-    if n:
-        fixes.append({"type": "格式", "desc": "时间范围连接符改为一字线「—」", "count": n})
-        out = new
-
-    # 6) 上下文规则（确定性）
-    ctx = [
-        (r"(做|办|搞|干|说|写|执行|完成|处理|改|查|看|听|学|研究|抓)的(很|较|不|非常|十分|更|还|多|好|快|出|差)",
-         r"\1得\2", "动词后程度补语「的」改为「得」"),
-        (r"(慢慢|静静|渐渐|悄悄|认真|努力|仔细|深入|系统|全面)的(说|走|看|听|学|做|干|研究|检查|工作|调查|分析|思考|落实|推进)",
-         r"\1地\2", "状语「的」改为「地」"),
-        (r"截止(?=\s*(?:\d{4}\s*年|\d+\s*[月日]))", "截至", "后接时间点「截止」改为「截至」"),
-        (r"必需(?![品物费经])", "必须", "后接动词「必需」改为「必须」"),
-        (r"处于(?=(警告|严重警告|记过|记大过|降级|撤职|开除|留置))", "处以", "处分表述「处于」改为「处以」"),
-        (r"反应(?=(情况|问题|意见|线索|诉求|群众|举报|反映))", "反映", "报送表述「反应」改为「反映」"),
-        (r"权利(?=(机关|部门|行使|滥用|公))", "权力", "公权表述「权利」改为「权力」"),
-    ]
-    for pat, repl, desc in ctx:
-        new, n = re.subn(pat, repl, out)
-        if n:
-            fixes.append({"type": "规范表述", "desc": desc, "count": n})
-            out = new
-
-    return out, fixes
+    from collections import Counter
+    from app import gongwen_std as gs
+    fixes: list = []
+    out = "\n".join(gs.fix_wording(gs.fix_punct(line, fixes), fixes) for line in content.split("\n"))
+    agg: Counter = Counter()
+    for cat, desc, n in fixes:
+        agg[(cat, desc)] += n
+    return out, [{"type": c, "desc": d, "count": n} for (c, d), n in agg.items()]
 
 
 @router.post("/fix")
@@ -470,9 +412,9 @@ async def verify_file(file: UploadFile = File(...), db: Session = Depends(get_db
 # ---- 受保护关键词（用户自定义白名单）----
 @router.get("/keywords")
 def list_keywords(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """列出用户自定义受保护关键词（校对时跳过，避免重复命中领域常用词）。"""
+    """受保护关键词：平台词表 + 本部门添加的词（部门添加的词只对本部门生效，其他部门看不到）。"""
     rows = db.query(KeywordWhitelist).order_by(KeywordWhitelist.id.desc()).all()
-    return [{"id": r.id, "keyword": r.keyword, "note": r.note,
+    return [{"id": r.id, "keyword": r.keyword, "note": r.note, "shared": r.dept_id is None,
             "created_at": r.created_at.strftime("%Y-%m-%d %H:%M") if r.created_at else ""}
             for r in rows]
 
@@ -513,12 +455,12 @@ RULE_CATS = ["规范表述", "绝对化表述", "敏感规范词", "政治表述
 
 @router.get("/rules")
 def list_rules(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """列出全部质检规则（按类别、内置优先）。"""
+    """质检规则：平台规则（只读）+ 本部门新建的规则（按类别、内置优先）。"""
     rows = db.query(VerifyRule).order_by(VerifyRule.category, VerifyRule.id).all()
     return [{
         "id": r.id, "category": r.category, "level": r.level, "term": r.term,
         "suggestion": r.suggestion, "is_regex": r.is_regex, "enabled": r.enabled,
-        "builtin": r.builtin,
+        "builtin": r.builtin, "shared": r.dept_id is None,   # 平台规则各部门只读；部门新建的只对本部门生效
         "created_at": r.created_at.strftime("%Y-%m-%d %H:%M") if r.created_at else "",
     } for r in rows]
 
@@ -749,3 +691,366 @@ def _run_checks(segs: list[tuple[str, str]], db: Session, full_text: str,
                     detail={"chars": len(full_text), "score": score, "source": source,
                             "errors": stats["errors"], "warns": stats["warns"]})
     return result
+
+
+# ======================================================================
+# 公文规范化工作台：导入素材 → 要素识别与规范修正 → 校验 → 智能校对 → GB/T 9704 版式 Word
+# ======================================================================
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
+from urllib.parse import quote  # noqa: E402
+
+from fastapi import Form  # noqa: E402
+from fastapi.responses import Response  # noqa: E402
+
+from app import gongwen_std as gs  # noqa: E402
+from app.models import Document, DocumentVersion  # noqa: E402
+
+MAX_BLOCKS = 3000
+MAX_BLOCK_CHARS = 20000
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_CST = timezone(timedelta(hours=8))
+
+
+def _clean_blocks(raw) -> list[dict]:
+    """前端回传的段落块：只保留已知字段并限长，防止超大或畸形输入。"""
+    if not isinstance(raw, list) or not raw:
+        raise HTTPException(400, "没有可处理的段落")
+    if len(raw) > MAX_BLOCKS:
+        raise HTTPException(400, f"段落过多（>{MAX_BLOCKS}），请拆分后处理")
+    out = []
+    for b in raw:
+        if not isinstance(b, dict):
+            continue
+        kind = "table" if b.get("kind") == "table" else "p"
+        role = b.get("role") if b.get("role") in gs.ROLE_LABELS else "body"
+        if kind == "p" and role == "table":
+            role = "body"
+        item = {"kind": kind, "role": "table" if kind == "table" else role,
+                "text": str(b.get("text") or "")[:MAX_BLOCK_CHARS],
+                "orig": str(b.get("orig") or "")[:MAX_BLOCK_CHARS],
+                "auto_role": b.get("auto_role") if b.get("auto_role") in gs.ROLE_LABELS else role,
+                "reasons": [str(x)[:200] for x in (b.get("reasons") or [])][:30],
+                "locked": bool(b.get("locked")), "edited": bool(b.get("edited")),
+                "ai_edits": [{k: str(e.get(k) or "")[:500] for k in ("before", "after", "reason", "type")}
+                             for e in (b.get("ai_edits") or []) if isinstance(e, dict)][:50],
+                "renorm": bool(b.get("renorm"))}
+        if kind == "table":
+            rows = b.get("rows") or []
+            item["rows"] = [[str(c or "")[:2000] for c in (r if isinstance(r, list) else [])][:30]
+                            for r in rows][:500]
+        out.append(item)
+    if not out:
+        raise HTTPException(400, "没有可处理的段落")
+    return out
+
+
+def _check_blocks(blocks: list[dict], db: Session) -> dict:
+    """按段落块校验：要素结构 + 标点 + 规范表述 / 质检规则 + 占位符 + 条款引用 + 连贯性。"""
+    lines: list[str] = []
+    owner: list[tuple[int, bool]] = []
+    for bi, b in enumerate(blocks):
+        if b.get("kind") == "table":
+            for r in b.get("rows") or []:
+                lines.append(" | ".join(r))
+                owner.append((bi, False))
+        else:
+            lines.append(b.get("text") or "")
+            owner.append((bi, True))
+    full = "\n".join(lines)
+    offsets = _segments_offsets(lines)
+    items: list[dict] = []
+
+    for it in _check_placeholder(full) + _check_rules(full, db) + gs.suggest_checks(full):
+        pos, ln = it.pop("pos", None), it.pop("len", 0) or 0
+        if pos is None or not lines:
+            items.append(it)
+            continue
+        li = max(0, bisect.bisect_right(offsets, pos) - 1)
+        bi, is_p = owner[li]
+        it["block"] = bi
+        if is_p:
+            it["start"] = pos - offsets[li]
+            it["end"] = it["start"] + ln
+        items.append(it)
+
+    cits = _check_citations(full, db)
+    # 只有处分、审理类文书才提示「未引用条款」；书名号内的法规名称（如《纪律处分条例》）不算
+    if not re.search(r"处分|立案|审理|处理决定|处理意见|审查报告|审查调查报告", re.sub(r"《[^》]*》", "", full)):
+        cits = [c for c in cits if "未检测到具体条款引用" not in c["message"]]
+    items += cits
+    if re.search(r"审查|调查|线索|留置|谈话|核实|初核", full):
+        items += _check_security(full)
+    items += gs.check_structure(blocks)
+
+    quote_flagged = False
+    for li, (bi, is_p) in enumerate(owner):
+        if not is_p or not lines[li].strip():
+            continue
+        role = blocks[bi].get("role")
+        for it in proofread.check_punct(lines[li], "", is_paragraph=role in gs.BODY_ROLES):
+            if "双引号不配对" in it["message"]:
+                quote_flagged = True
+            it["block"] = bi
+            items.append(it)
+    if not quote_flagged and full.count("“") != full.count("”"):
+        items.append({"level": "error", "category": "标点符号",
+                      "message": "全文双引号不配对，请检查是否漏掉开引号或闭引号"})
+
+    body_text = "\n".join(b.get("text") or "" for b in blocks if b.get("role") in gs.BODY_ROLES)
+    for it in _check_coherence(body_text):
+        key = (it.get("context") or "")[:14]
+        it["block"] = next((i for i, b in enumerate(blocks) if key and key in (b.get("text") or "")), -1)
+        items.append(it)
+
+    for it in items:
+        it.setdefault("block", -1)
+        if it.get("start") is None or it.get("start", -1) < 0:
+            it["start"], it["end"] = -1, -1
+        it["locate"] = f"第{it['block'] + 1}段" if it["block"] >= 0 else ""
+        it.setdefault("context", "")
+        it.pop("seg_index", None)
+    order = {"error": 0, "warn": 1, "info": 2}
+    items.sort(key=lambda x: (order.get(x["level"], 3), x["block"] if x["block"] >= 0 else 10 ** 6))
+    penalty = sum({"error": 12, "warn": 5}.get(i["level"], 0) for i in items)
+    return {"items": items, "score": max(0, 100 - penalty),
+            "stats": {"chars": len(full), "segments": len(blocks),
+                      "errors": sum(1 for i in items if i["level"] == "error"),
+                      "warns": sum(1 for i in items if i["level"] == "warn"),
+                      "infos": sum(1 for i in items if i["level"] == "info")}}
+
+
+def _with_ids(blocks: list[dict]) -> list[dict]:
+    for i, b in enumerate(blocks):
+        b["id"] = i
+        b.pop("renorm", None)
+    return blocks
+
+
+@router.post("/standardize/import")
+async def std_import(file: UploadFile | None = File(None), text: str = Form(""), doc_id: int = Form(0),
+                     db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """导入素材（文件 / 粘贴文本 / 文书库）→ 要素识别 → 规范修正 → 校验（规范化前后各一次）。"""
+    data, name = None, ""
+    if file is not None and file.filename:
+        data = await file.read()
+        if len(data) > MAX_FILE_SIZE:
+            raise HTTPException(413, "文件超过 20MB 限制")
+        if not data:
+            raise HTTPException(400, "上传的文件为空")
+        name = file.filename
+    elif doc_id:
+        d = db.get(Document, doc_id)
+        if not d:
+            raise HTTPException(404, "文书不存在或无权查看")
+        text, name = d.content or "", f"{d.title}（文书库）"
+    elif not (text or "").strip():
+        raise HTTPException(400, "请上传素材文件或粘贴文书全文")
+    if data is None and len(text) > 400000:
+        raise HTTPException(413, "文本过长（超过 40 万字），请拆分后处理")
+    try:
+        r = gs.import_material(data, name, None if data is not None else text)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # 识别服务不可用、文件损坏等
+        raise HTTPException(422, f"素材解析失败：{e}")
+    if not r["blocks"]:
+        raise HTTPException(400, f"未从「{name or '粘贴文本'}」中提取到文字")
+    blocks = gs.classify(r["blocks"])
+    before = _check_blocks(blocks, db)
+    blocks, summary = gs.standardize(blocks)
+    after = _check_blocks(blocks, db)
+    style = []
+    if data is not None and r["source"]["type"] == "docx":
+        style = _check_docx_style(data)
+    audit.write_log(db, user.id, user.username, action="document_standardize_import",
+                    detail={"source": r["source"]["name"], "type": r["source"]["type"],
+                            "blocks": len(blocks), "fixes": sum(x["count"] for x in summary),
+                            "score_before": before["score"], "score_after": after["score"]})
+    return {"source": r["source"], "warnings": r["warnings"], "blocks": _with_ids(blocks),
+            "fix_summary": summary, "header": gs.header_of(blocks), "check": after,
+            "score_before": before["score"], "stats_before": before["stats"],
+            "style_issues": style, "roles": gs.ROLE_LABELS}
+
+
+@router.post("/standardize/check")
+def std_check(body: dict, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """界面修改后重新校验；标记 renorm 的段落（改了要素类型）按新类型重新规范。"""
+    blocks = _clean_blocks(body.get("blocks"))
+    for b in blocks:
+        if b.get("renorm") and b["kind"] == "p" and not b["locked"]:
+            new, fixes = gs.normalize(b["text"], b["role"])
+            b["text"] = new
+            for _, desc, _ in fixes:
+                if desc not in b["reasons"]:
+                    b["reasons"].append(desc)
+    return {"blocks": _with_ids(blocks), "check": _check_blocks(blocks, db), "header": gs.header_of(blocks)}
+
+
+_PROOF_PROMPT = (
+    "你是党政机关公文校对专家。下面是一份公文的段落，每段以 [段号] 开头。请逐段校对，只找确定的问题：\n"
+    "1. 错别字、同音形近字、多字漏字；2. 的 / 地 / 得误用；3. 搭配不当、成分残缺等语病；4. 标点误用；"
+    "5. 前后称谓、名称、数据表述不一致。\n"
+    "规则：不改变事实、人名、机构名、数字、日期、金额、法规名称与条款号；不做风格润色或改写；拿不准的不要列。"
+    "before 必须是该段中原样存在、只出现一次的连续片段（4～30 字，包含错误处及少量上下文），"
+    "after 是只改正错误后的同一片段。另外，如发现全文层面的逻辑矛盾、前后不一致或要素缺失，写入 issues（最多 5 条）。\n"
+    "只输出 JSON：{\"edits\":[{\"p\":段号,\"before\":\"原片段\",\"after\":\"改正后片段\",\"reason\":\"原因\","
+    "\"type\":\"错别字|用词|语病|标点|一致性\"}],\"issues\":[{\"level\":\"warn|info\",\"message\":\"问题与建议\",\"p\":段号}]}"
+    "，edits 最多 20 条；没有问题就返回空数组。"
+)
+
+
+def _proof_chunk(paras: list[tuple[int, str]], user_id) -> dict | None:
+    from app.llm.provider import chat_json
+    text = "\n".join(f"[{i}] {t}" for i, t in paras)
+    return chat_json([{"role": "system", "content": _PROOF_PROMPT}, {"role": "user", "content": text}],
+                     scene="verify", user_id=user_id)
+
+
+@router.post("/standardize/proofread")
+def std_proofread(body: dict, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """智能校对：调用「文书审查」场景智能体，返回锚定到原文片段的修改建议（逐条采纳，不自动改动）。"""
+    from app.llm.provider import llm_available
+    blocks = _clean_blocks(body.get("blocks"))
+    if not llm_available("verify"):
+        return {"ok": False, "suggestions": [], "issues": [],
+                "note": "Nexent 未接入，或「文书审查」场景未指定智能体（系统管理 → 智能体接入）"}
+    paras = [(i + 1, b["text"]) for i, b in enumerate(blocks)
+             if b["kind"] == "p" and len(b["text"].strip()) >= 4 and b["role"] not in gs.HEAD_ROLES]
+    chunks, cur, size = [], [], 0
+    for p in paras:
+        if cur and size + len(p[1]) > 3000:
+            chunks.append(cur)
+            cur, size = [], 0
+        cur.append(p)
+        size += len(p[1])
+    if cur:
+        chunks.append(cur)
+    truncated = len(chunks) > 4
+    chunks = chunks[:4]
+    with ThreadPoolExecutor(max_workers=min(4, len(chunks) or 1)) as ex:
+        results = list(ex.map(lambda c: _proof_chunk(c, user.id), chunks))
+    if chunks and all(r is None for r in results):
+        return {"ok": False, "suggestions": [], "issues": [],
+                "note": "「文书审查」智能体未返回有效结果，请稍后重试或检查 Nexent 智能体状态"}
+    sugg, issues, seen, rejected = [], [], set(), 0
+    for res in results:
+        if not isinstance(res, dict):
+            continue
+        for e in (res.get("edits") or [])[:30]:
+            if not isinstance(e, dict):
+                continue
+            try:
+                pi = int(e.get("p")) - 1
+            except (TypeError, ValueError):
+                rejected += 1
+                continue
+            before, after = str(e.get("before") or ""), str(e.get("after") or "")
+            if not (0 <= pi < len(blocks)) or blocks[pi]["kind"] != "p" or not before or before == after:
+                rejected += 1
+                continue
+            text = blocks[pi]["text"]
+            if text.count(before) != 1 or re.findall(r"\d+", before) != re.findall(r"\d+", after) \
+                    or len(after) > len(before) + 20 or (pi, before) in seen:
+                rejected += 1   # 定位不唯一、改了数字或改写幅度过大：不作为可一键采纳的建议
+                continue
+            seen.add((pi, before))
+            sugg.append({"id": len(sugg), "block": pi, "before": before, "after": after,
+                         "reason": str(e.get("reason") or "")[:200],
+                         "type": str(e.get("type") or "文字")[:10]})
+        for it in (res.get("issues") or [])[:5]:
+            if not isinstance(it, dict):
+                continue
+            msg = str(it.get("message") or "").strip()
+            if not msg:
+                continue
+            try:
+                bi = int(it.get("p")) - 1
+            except (TypeError, ValueError):
+                bi = -1
+            issues.append({"level": it.get("level") if it.get("level") in ("warn", "info") else "info",
+                           "category": "智能校对", "message": msg[:300],
+                           "block": bi if 0 <= bi < len(blocks) else -1})
+    audit.write_log(db, user.id, user.username, action="document_standardize_proofread",
+                    detail={"paragraphs": len(paras), "suggestions": len(sugg), "rejected": rejected})
+    checked = sum(len(c) for c in chunks)
+    note = f"已校对 {checked} / {len(paras)} 段" + ("（素材较长，仅校对前段，其余请分批处理）" if truncated else "")
+    if rejected:
+        note += f"；另有 {rejected} 条建议因无法唯一定位、涉及数字或改写幅度过大未列出"
+    return {"ok": True, "suggestions": sugg, "issues": issues, "note": note}
+
+
+def _doc_title(blocks: list[dict], fallback: str = "公文") -> str:
+    t = "".join(b["text"] for b in blocks if b.get("role") == "title").strip()
+    t = t or next((b["text"] for b in blocks if b["kind"] == "p" and b["text"].strip()), fallback)
+    return re.sub(r"[\\/:*?\"<>|\s]", "", t)[:60] or fallback
+
+
+def _std_options(raw) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    return {"layout": raw.get("layout") if raw.get("layout") in ("auto", "body", "redhead") else "auto",
+            "org_mark": str(raw.get("org_mark") or "")[:60], "doc_no": str(raw.get("doc_no") or "")[:60],
+            "signer": str(raw.get("signer") or "")[:30], "seal": bool(raw.get("seal", True)),
+            "fonts": raw.get("fonts") if raw.get("fonts") in gs.FONTSETS else "gb2312",
+            "page_number": bool(raw.get("page_number", True))}
+
+
+@router.post("/standardize/export")
+def std_export(body: dict, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """输出 GB/T 9704 版式 Word（kind=docx）或修改说明（kind=report）。"""
+    blocks = _clean_blocks(body.get("blocks"))
+    opts = _std_options(body.get("options"))
+    kind = body.get("kind") or "docx"
+    title = _doc_title(blocks)
+    try:
+        if kind == "report":
+            chk = _check_blocks(blocks, db)
+            src = body.get("source") if isinstance(body.get("source"), dict) else {}
+            payload = gs.render_report({
+                "source": {k: str(src.get(k) or "")[:200] for k in ("name", "type", "sha256")},
+                "blocks": blocks, "items": chk["items"], "options": opts,
+                "removed": [str(x)[:200] for x in (body.get("removed") or [])][:200],
+                "warnings": [str(x)[:300] for x in (body.get("warnings") or [])][:20],
+                "score_before": body.get("score_before"), "score_after": chk["score"],
+                "generated_at": datetime.now(_CST).strftime("%Y-%m-%d %H:%M")})
+            fname = f"{title}_修改说明.docx"
+        else:
+            payload = gs.render_docx(blocks, opts)
+            fname = f"{title}.docx"
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(500, f"Word 生成失败：{e}")
+    audit.write_log(db, user.id, user.username, action="document_standardize_export",
+                    detail={"kind": kind, "title": title, "layout": opts["layout"], "blocks": len(blocks)})
+    return Response(payload, media_type=DOCX_MIME,
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"})
+
+
+@router.post("/standardize/save")
+def std_save(body: dict, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """规范稿存入文书库（纯文本保存；表格按「| 单元格 |」行保存，导出 Word 时还原为表格）。"""
+    blocks = _clean_blocks(body.get("blocks"))
+    opts = _std_options(body.get("options"))
+    lines = []
+    if opts["layout"] == "redhead" and opts["org_mark"]:
+        lines.append(opts["org_mark"])
+        if opts["doc_no"]:
+            lines.append(opts["doc_no"] + (f"  签发人：{opts['signer']}" if opts["signer"] else ""))
+        blocks = [b for b in blocks if b["role"] not in gs.HEAD_ROLES]
+    for b in blocks:
+        if b["kind"] == "table":
+            lines += ["| " + " | ".join(r) + " |" for r in b.get("rows") or []]
+        elif b["text"].strip():
+            lines.append(b["text"].replace("\t", "  "))
+    content = "\n".join(lines)
+    title = (str(body.get("title") or "").strip() or _doc_title(blocks))[:200]
+    d = Document(title=title, content=content, status="初稿", source="导入规范化", created_by=user.id)
+    db.add(d)
+    db.flush()
+    db.add(DocumentVersion(document_id=d.id, version_no=1, content=content, note="公文规范化工作台导入",
+                           source="系统", created_by=user.id))
+    db.commit()
+    audit.write_log(db, user.id, user.username, action="document_standardize_save",
+                    resource_type="document", resource_id=d.id, detail={"title": title, "chars": len(content)})
+    return {"id": d.id, "title": title}

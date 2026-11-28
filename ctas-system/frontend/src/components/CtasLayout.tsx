@@ -5,8 +5,7 @@ import {
   QuestionCircleOutlined, FileSearchOutlined, FileImageOutlined, AudioOutlined, BookOutlined,
   SafetyCertificateOutlined, AuditOutlined, TeamOutlined, ApiOutlined, RobotOutlined, LogoutOutlined,
   MenuFoldOutlined, MenuUnfoldOutlined, UserOutlined, DownOutlined, ScanOutlined,
-  MailOutlined, AimOutlined, SolutionOutlined, FundOutlined, RadarChartOutlined, ExperimentOutlined,
-  AlertOutlined, BankOutlined, HistoryOutlined, CloudUploadOutlined, DesktopOutlined, ClusterOutlined,
+  ExperimentOutlined, BankOutlined, HistoryOutlined, ClusterOutlined, LockOutlined,
 } from '@ant-design/icons'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth, ROLE_NAMES, canUseModule } from '../auth'
@@ -18,7 +17,7 @@ import './CtasLayout.css'
 interface NavItem { key: string; label: string; icon: React.ReactNode; badge?: string }
 interface NavGroup { key: string; label: string; items: NavItem[] }
 
-/** 平台导航：13 个工作面，按「办理 → 监督 → 材料文书 → 知识智能 → 管理」组织。 */
+/** 平台导航：工作台 → 审理辅助（原 CTAS）→ 工具 → 知识与智能 → 系统管理。业务办理模块已下线。 */
 const NAV: NavGroup[] = [
   {
     key: 'home', label: '工作台', items: [
@@ -26,31 +25,28 @@ const NAV: NavGroup[] = [
     ],
   },
   {
-    key: 'biz', label: '业务办理', items: [
-      { key: '/petitions', label: '信访受理', icon: <MailOutlined /> },
-      { key: '/clue', label: '线索研判', icon: <AimOutlined /> },
-      { key: '/cases', label: '案件管理', icon: <SolutionOutlined /> },
+    key: 'ctas', label: '审理辅助', items: [
       { key: '/trials', label: '审理台账', icon: <FileDoneOutlined /> },
       { key: '/ctas-materials', label: '送审材料', icon: <ApartmentOutlined /> },
-      { key: '/conduct', label: '党风政风', icon: <FundOutlined /> },
-      { key: '/inspections', label: '巡察整改', icon: <RadarChartOutlined /> },
     ],
   },
   {
-    key: 'sup', label: '监督预警', items: [
-      { key: '/supervise', label: '监督模型', icon: <ExperimentOutlined /> },
-      { key: '/alerts', label: '预警中枢', icon: <AlertOutlined /> },
-      { key: '/bank', label: '资金分析', icon: <BankOutlined /> },
-      { key: '/integrity', label: '廉政档案', icon: <SafetyCertificateOutlined /> },
-    ],
-  },
-  {
-    key: 'mat', label: '材料与文书', items: [
+    key: 'mat', label: '材料处理', items: [
       { key: '/ocr', label: '材料识别', icon: <FileImageOutlined /> },
-      { key: '/transcripts', label: '谈话录音', icon: <AudioOutlined /> },
+      { key: '/transcripts', label: '录音转写', icon: <AudioOutlined /> },
       { key: '/archives', label: '档案数字化', icon: <DatabaseOutlined /> },
-      { key: '/documents', label: '文书库', icon: <FileTextOutlined /> },
+    ],
+  },
+  {
+    key: 'doc', label: '文书工具', items: [
+      { key: '/documents', label: '文书起草', icon: <FileTextOutlined /> },
       { key: '/verify', label: '文书校验', icon: <FileSearchOutlined /> },
+    ],
+  },
+  {
+    key: 'ana', label: '数据分析', items: [
+      { key: '/bank', label: '资金流水分析', icon: <BankOutlined /> },
+      { key: '/supervise', label: '数据碰撞', icon: <ExperimentOutlined /> },
     ],
   },
   {
@@ -64,9 +60,8 @@ const NAV: NavGroup[] = [
   {
     key: 'sys', label: '系统管理', items: [
       { key: '/departments', label: '部门与权限', icon: <ClusterOutlined /> },
-      { key: '/data-intake', label: '数据接入', icon: <CloudUploadOutlined /> },
-      { key: '/audit', label: '审计日志', icon: <AuditOutlined /> },
       { key: '/users', label: '用户管理', icon: <TeamOutlined /> },
+      { key: '/audit', label: '审计日志', icon: <AuditOutlined /> },
       { key: '/nexent-settings', label: 'Nexent 接入', icon: <ApiOutlined /> },
       { key: '/recognition-settings', label: '识别服务', icon: <ScanOutlined /> },
     ],
@@ -134,7 +129,7 @@ export default function CtasLayout() {
             <div style={{ fontSize: 12, color: '#64748b' }}>{ROLE_NAMES[user?.role || ''] || user?.role} · {user?.username}</div>
             {user?.dept_name && (
               <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                {user.dept_name} · 数据范围：{user.data_scope_label || '本部门'}
+                {user.dept_name} · {user.data_scope_label || '本部门'}
               </div>
             )}
           </div>
@@ -157,7 +152,7 @@ export default function CtasLayout() {
           {!collapsed && (
             <div className="cx-brand-text">
               <div className="cx-brand-title">纪检监察业务辅助平台</div>
-              <div className="cx-brand-sub">信访 · 案管 · 审理 · 监督</div>
+              <div className="cx-brand-sub">工具平台 · 审理辅助</div>
             </div>
           )}
         </div>
@@ -187,8 +182,12 @@ export default function CtasLayout() {
             ) : <span className="cx-crumb-page">纪检监察业务辅助平台</span>}
           </div>
           <div className="cx-top-actions">
+            {user?.dept_name && (
+              <Tooltip title={user.role === 'admin' ? '平台管理员看不到各部门的数据' : '部门之间数据完全隔离：只看得到本部门上传的数据及其过程、结果'}>
+                <span className="cx-dept-pill"><LockOutlined /> {user.dept_name}</span>
+              </Tooltip>
+            )}
             <NexentPill />
-            <Tooltip title="大屏展示模式"><Button type="text" icon={<DesktopOutlined />} onClick={() => window.open('/screen', '_blank')} /></Tooltip>
             <SystemIntroButton iconOnly />
             <Dropdown menu={userMenu} trigger={['click']} placement="bottomRight">
               <button className="cx-user">

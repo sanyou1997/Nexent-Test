@@ -1,11 +1,16 @@
 #!/bin/sh
 # 一键部署 / 升级纪检监察业务辅助平台，可重复执行（已完成的步骤自动跳过）。
-# 用法：sh scripts/deploy.sh [Nexent 账号邮箱] [--nexent] [--check] [--keep-memory]
+# 用法：sh scripts/deploy.sh [Nexent 账号邮箱] [--nexent] [--check] [--keep-memory] [--dept-tenants | --shared-tenant]
 #   Nexent 账号邮箱  放业务智能体的 Nexent 账号；首次必须给出，脚本记入 .env（CTAS_NEXENT_EMAIL），以后可省略。
 #                    不需要该账号的密码：接入步骤在 nexent-config 容器内按邮箱调用 Nexent 自身的服务函数。
 #   --nexent         先在 Nexent-Test 根目录运行 restore.py start（Nexent 覆盖文件有更新时用）
 #   --check          最后运行 scripts/run_checks.sh（全模块功能检查）
 #   --keep-memory    不关闭该账号的智能体记忆（默认关闭，避免智能体把其他案件的内容带进回答）
+#   --dept-tenants   每个业务部门一个 Nexent 租户（记入 .env CTAS_NEXENT_TENANT_MODE=per_dept，以后可省略）：
+#                    为各部门建服务账号与租户、复制模型配置，并各装一套场景智能体、法规知识库与部门级 MCP；
+#                    各部门在 Nexent 里的会话、附件、调用记录分开存放。服务账号邮箱为 ctas-<部门编码>@<CTAS_DEPT_EMAIL_DOMAIN>
+#                    （默认 ctas.local，只作账号名，不收发邮件）
+#   --shared-tenant  改回全平台共用一个 Nexent 租户
 # 步骤：1 环境检查  2 .env（首次自动生成随机密钥）  3 备份数据库（升级时）  4 构建并启动
 #       5 接入 Nexent：API Key、智能体记忆、识别服务只读账号、法规知识库、MCP、场景智能体  6 状态
 set -e
@@ -13,13 +18,15 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export MSYS_NO_PATHCONV=1   # Windows Git Bash 下不改写容器内路径；Linux 下无影响。调用的子脚本自行处理，调用时清除
 
-EMAIL=""; CHECK=0; MEMORY=off; NEXENT=0; WARN=0
+EMAIL=""; CHECK=0; MEMORY=off; NEXENT=0; WARN=0; TMODE=""
 for a in "$@"; do
   case "$a" in
     --check) CHECK=1 ;;
     --keep-memory) MEMORY=keep ;;
     --nexent) NEXENT=1 ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    --dept-tenants) TMODE=per_dept ;;
+    --shared-tenant) TMODE=shared ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     -*) echo "未知参数：$a（sh scripts/deploy.sh --help 查看用法）"; exit 2 ;;
     *) EMAIL="$a" ;;
   esac
@@ -186,6 +193,50 @@ else
     echo "[场景智能体] 已安装 / 更新"
   else
     warn "场景智能体安装失败：多为该账号还没配置默认对话模型，见上方输出"
+  fi
+
+  # 5g 部门租户：每个业务部门一个 Nexent 租户（同一份智能体定义装进各租户；会话、附件、调用记录按部门分开）
+  [ -n "$TMODE" ] && envset CTAS_NEXENT_TENANT_MODE "$TMODE"
+  if [ "$(envget CTAS_NEXENT_TENANT_MODE)" = per_dept ]; then
+    DOMAIN="$(envget CTAS_DEPT_EMAIL_DOMAIN)"; DOMAIN="${DOMAIN:-ctas.local}"
+    docker cp docker/nexent/dept_tenant.py nexent-config:/tmp/dept_tenant.py >/dev/null
+    FAILED=0
+    ROWS="$(docker exec -w /app ctas python -m app.dept_tenants list)"
+    OLDIFS="$IFS"; IFS='
+'
+    for ROW in $ROWS; do
+      IFS="$OLDIFS"
+      DID="$(echo "$ROW" | cut -d: -f1)"; CODE="$(echo "$ROW" | cut -d: -f2)"; DNAME="$(echo "$ROW" | cut -d: -f3-)"
+      DEMAIL="ctas-$(echo "$CODE" | tr 'A-Z' 'a-z')@$DOMAIN"
+      echo "[部门租户] $DNAME（$DEMAIL）"
+      OUT="$(NX nexent-config python /tmp/dept_tenant.py --email "$DEMAIL" --name "CTAS-$DNAME" --source-email "$EMAIL" | tail -n 1)"
+      TID="$(echo "$OUT" | sed -n 's/.*"tenant": "\([^"]*\)".*/\1/p')"
+      [ -n "$TID" ] || { warn "$DNAME：开通 Nexent 租户失败（见上方输出）"; FAILED=1; continue; }
+      NX nexent-config python /tmp/account_setup.py --email "$DEMAIL" --emit-key --memory off \
+        | docker exec -i -w /app ctas python -m app.dept_tenants save-key "$DID" "$DEMAIL" "$TID" \
+        || { warn "$DNAME：API Key 配置失败"; FAILED=1; continue; }
+      (unset MSYS_NO_PATHCONV; sh docker/nexent/sync_regulations_kb.sh "$DEMAIL" >/dev/null) \
+        || warn "$DNAME：法规知识库同步失败"
+      if (CTAS_MCP_TOKEN="$(docker exec -w /app ctas python -m app.dept_tenants mcp-token "$DID")"; export CTAS_MCP_TOKEN
+          NX -e CTAS_MCP_TOKEN nexent-config python /tmp/register_ctas_mcp.py --email "$DEMAIL" >/dev/null); then
+        :
+      else
+        warn "$DNAME：MCP 注册失败"; FAILED=1
+      fi
+      NX nexent-config python /tmp/install_scene_agents.py --email "$DEMAIL" >/dev/null \
+        || { warn "$DNAME：场景智能体安装失败"; FAILED=1; }
+      echo "  已开通：本部门租户、法规知识库、部门级 MCP、场景智能体"
+      IFS='
+'
+    done
+    IFS="$OLDIFS"
+    if [ $FAILED = 0 ]; then
+      docker exec -w /app ctas python -m app.dept_tenants mode per_dept
+    else
+      warn "有部门租户未开通成功，租户模式保持不变（修复后重跑本脚本）"
+    fi
+  elif [ "$TMODE" = shared ]; then
+    docker exec -w /app ctas python -m app.dept_tenants mode shared
   fi
 fi
 

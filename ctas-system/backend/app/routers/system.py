@@ -29,7 +29,7 @@ def _installed(mod: str) -> bool:
 def _llm_mode() -> dict:
     """文本生成能力：全部由 Nexent 场景智能体承担（模型在 Nexent 里按智能体配置）。"""
     cfg = nx.load_settings()
-    st = nx.status()
+    st = nx.status(cfg=cfg)
     agents = cfg.get("scene_agents") or {}
     ready = bool(st.get("authorized"))
     return {

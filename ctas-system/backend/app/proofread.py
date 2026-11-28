@@ -306,7 +306,7 @@ def check_punct(text: str, locate: str = "", is_paragraph: bool = True) -> list[
     # 3. 省略号写法
     for m in re.finditer(r"\.{2,}", text):
         add("warn", "英文句点作省略号，规范写法为「……」（六个点）", m.group(0), m.start(), m.end())
-    for m in re.finditer(r"…(?!…)", text[: -1]):
+    for m in re.finditer(r"(?<!…)…(?!…)", text):   # 只报孤立的单个「…」；段末的「……」不是问题
         add("warn", "单个「…」不规范，省略号应为「……」", "…", m.start(), m.end())
         break
 
