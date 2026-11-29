@@ -90,7 +90,7 @@ python -X utf8 restore.py review-settings --account $account
 
 需要 Git、Python 3.10+、Docker Compose v2，以及访问 GitHub、拉取镜像的网络；Windows 使用 Docker Desktop 的 Linux 容器和 Git for Windows。
 
-1. 按上文“新电脑首次安装”取得本仓库并启动 Nexent：
+1. 启动本仓库自带的 Nexent。Nexent 不用另外下载安装：本仓库带有改动后的部分（`overlay/`），`restore.py prepare` 按固定版本取得上游 v2.8.5 源码并应用这些改动，`restore.py start` 构建并启动。业务平台的部署脚本要用到正在运行的 Nexent，所以新电脑上先做这一步（与上文“新电脑首次安装”相同）；已经在运行本仓库 Nexent 的电脑跳过第 1、2 步，直接从第 3 步开始。
 
    ```powershell
    git clone https://github.com/sanyou1997/Nexent-Test.git
