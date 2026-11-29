@@ -49,6 +49,8 @@ SCENES: dict[str, tuple[str, str, str]] = {
     "law_qa": ("法规问答", "基于本地法规库的党纪法规问答（逐条出处）", "ctas_law_qa"),
     "minutes": ("谈话纪要", "谈话 / 会议录音转写后的结构化纪要", "ctas_writer"),
     "analysis": ("研判分析", "审理协审、类案比对等需要推理的分析（经数据凭证只取本部门数据）", "ctas_analyst"),
+    "doc_assist": ("文书助手", "文书起草、文书校验页的对话操作：查模板、按要素起草、校验、核对法规引用", "ctas_doc_assistant"),
+    "data_assist": ("数据分析助手", "资金流水分析、数据碰撞页的对话操作：流水筛查、碰撞试算、命中查询", "ctas_data_assistant"),
 }
 # 代码里各调用点的 scene 标签 → 场景
 SCENE_ALIASES = {

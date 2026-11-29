@@ -10,6 +10,7 @@ import {
 } from '@ant-design/icons'
 import { api, errMsg } from '../api/client'
 import PageHeader from '../components/PageHeader'
+import ToolAssistant from '../components/nexent/ToolAssistant'
 
 interface Row_ {
   date: string; time: string; summary: string; counterparty: string
@@ -215,6 +216,9 @@ export default function Bank() {
         subtitle="解析 → 列映射（三级回退）→ 完整性质检 → 标准化 → 规则筛查 → 人工研判"
         extra={
           <Space>
+            <ToolAssistant scene="data_assist" prompts={['本部门有哪些资金流水？各自的流入流出和风险提示是什么？',
+            '列出单笔 10 万元以上的流出交易，按金额从大到小',
+            '本部门有哪些数据集？用名册和补贴明细按身份证号试算交集碰撞']} />
             <span>大额阈值（元）：</span>
             <InputNumber min={1000} step={10000} value={threshold} onChange={setThreshold} style={{ width: 110 }} />
             <Upload accept=".csv,.xlsx,.xls" showUploadList={false} beforeUpload={(f) => { (window as any).__bankFile = f; return doParse(f) }}>
@@ -366,8 +370,14 @@ export default function Bank() {
       {/* 详情：先展示完整性质检，再分析 */}
       <Drawer title={detail ? `流水分析 · ${detail.filename}` : ''} open={!!detail} width={960}
         onClose={() => setDetail(null)}
-        extra={detail?.analysis && detail.analysis.anomalies.length > 0 && (
-          <Button icon={<DownloadOutlined />} onClick={exportCsv}>导出异常清单</Button>
+        extra={detail && (
+          <Space>
+            <ToolAssistant scene="data_assist" buttonText="数据分析助手" subject={{ kind: 'bank', id: detail.id, title: detail.filename }}
+              prompts={['概括这份流水的资金特征和需要关注的风险点', '按对手方汇总往来金额，列出前 10 名', '列出单笔 5 万元以上的流出交易']} />
+            {detail.analysis && detail.analysis.anomalies.length > 0 && (
+              <Button icon={<DownloadOutlined />} onClick={exportCsv}>导出异常清单</Button>
+            )}
+          </Space>
         )}>
         {detail && (
           <>

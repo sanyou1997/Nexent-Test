@@ -65,10 +65,10 @@ export interface ChatRequest {
   attachment_sigs?: string[]
 }
 
-/** 发起会话所在的业务对象：审理事项（首轮可附带其上下文）。业务办理模块下线后只有审理事项。 */
-export type SubjectKind = 'trial'
+/** 发起会话所在的业务对象（首轮可附带其上下文）：审理事项 / 文书 / 资金流水。 */
+export type SubjectKind = 'trial' | 'document' | 'bank'
 export interface Subject { kind: SubjectKind; id: number; title?: string }
-export const SUBJECT_LABEL: Record<SubjectKind, string> = { trial: '本案' }
+export const SUBJECT_LABEL: Record<SubjectKind, string> = { trial: '本案', document: '本文书', bank: '本流水' }
 
 /* ---------- 状态 / 智能体列表：模块级缓存，多处组件共用一次请求 ---------- */
 
