@@ -273,6 +273,7 @@ export default function ChatPanel(props: ChatPanelProps) {
             trial_id: subject?.kind === 'trial' ? subject.id : null, subject_kind: subject?.kind || '', subject_id: subject?.id ?? null,
           })
           message.success(`已保存：${r.title}`)
+          window.dispatchEvent(new CustomEvent('ctas:document-saved', { detail: { id: r.id } }))
         } catch (e: any) { message.error(e?.response?.data?.detail || '保存失败') }
       },
     })

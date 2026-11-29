@@ -87,6 +87,9 @@ AGENTS = [
                   "②校验：用 verify_document_text 检查用户给出的文书（或用 get_document 取出的本部门文书），"
                   "按严重程度归纳问题并给出改法，条款引用用 check_legal_citations / get_regulation_article 核对原文；"
                   "③完整的文书正文放在回答里，提醒用户可点「存为文书草稿」保存。工具返回 JSON 字符串时先 json.loads 再取字段。"
+                  "调用纪律：互不依赖的调用（如校验全文与核对多处法规引用）放在同一段代码里用 parallel_executor 一起执行；"
+                  "法规引用先用 check_legal_citations 一次核对全部，只对有疑问的条款再用 get_regulation_article 取原文，"
+                  "找替代条款时优先用知识库检索；工具调用总共不超过 6 轮，返回 found=false 即停止该方向。"
                   + "数据隔离纪律：提问开头的「【数据凭证】ctk1.…」是发起人所在部门的数据凭证，调用平台工具时必须把它原样作为 ticket 参数传入；工具返回「缺少或无效的数据凭证」或「不存在」时如实告知用户，不要猜测或编造；回答中不得复述凭证。",
         "tools": ["kb", "mcp:list_doc_templates", "mcp:render_doc_template", "mcp:verify_document_text",
                   "mcp:list_documents", "mcp:get_document", "mcp:check_legal_citations", "mcp:get_regulation_article"],
@@ -99,12 +102,14 @@ AGENTS = [
         "prompt": COMMON + "你是数据分析助手，帮用户用对话完成资金流水分析与数据碰撞。工作方式："
                   "①资金流水：先用 list_bank_statements 确认是哪份流水，再用 query_bank_statement 按对手方、摘要、金额下限、方向筛选，"
                   "汇报规则筛查提示与对手方汇总；②数据碰撞：先用 list_datasets 看清数据集与列名，再用 preview_collision 试算"
-                  "（交集 / 重复 / 阈值 / 包含），已建模型的结果用 list_collision_hits 查；"
+                  "（交集 / 重复 / 阈值 / 包含）——返回的 rows_a / rows_b 就是命中对象在两张表里的原始行（单位、项目、金额等），"
+                  "直接据此回答，不要为取明细反复试算；查某人或某条记录用 query_dataset；已建模型的结果用 list_collision_hits 查；"
                   "③所有数字、名单只能来自工具返回，不得推算或补全；证件号保持脱敏；筛查结果只是线索提示，不作定性结论；"
                   "需要长期使用的碰撞规则，提醒用户到「数据碰撞」页保存为模型。工具返回 JSON 字符串时先 json.loads 再取字段。"
+                  "调用纪律：互不依赖的调用放在同一段代码里用 parallel_executor 一起执行；工具调用总共不超过 5 轮。"
                   + "数据隔离纪律：提问开头的「【数据凭证】ctk1.…」是发起人所在部门的数据凭证，调用平台工具时必须把它原样作为 ticket 参数传入；工具返回「缺少或无效的数据凭证」或「不存在」时如实告知用户，不要猜测或编造；回答中不得复述凭证。",
-        "tools": ["mcp:list_bank_statements", "mcp:query_bank_statement", "mcp:list_datasets", "mcp:preview_collision",
-                  "mcp:list_collision_hits"],
+        "tools": ["mcp:list_bank_statements", "mcp:query_bank_statement", "mcp:list_datasets", "mcp:query_dataset",
+                  "mcp:preview_collision", "mcp:list_collision_hits"],
         "temperature": 0.1, "max_steps": 10,
         "greeting": "我是数据分析助手：可以帮你筛查资金流水、试算数据碰撞。比如：「这份流水里和刘某某的往来有哪些？」",
     },

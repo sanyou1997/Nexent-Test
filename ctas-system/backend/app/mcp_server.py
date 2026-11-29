@@ -459,10 +459,68 @@ def preview_collision(ticket: str, dataset_a: int, dataset_b: int, key_a: str, k
             return {"error": f"碰撞参数有误：{str(getattr(e, 'detail', '') or e)[:200]}（规则：intersection / duplicate / "
                              f"threshold / inclusion；列名须与 list_datasets 返回的一致）"}
         _log(db, "preview_collision", {"a": dataset_a, "b": dataset_b, "rule": rule, "hits": len(hits)})
-        return {"rule": rule, "dataset_a": na, "dataset_b": nb, "total_hits": len(hits),
-                "sample": [{"key": mask_key(h.get("key", "")), "name": h.get("label", ""), "reason": h.get("reason", "")}
-                           for h in hits[:20]],
-                "note": "试算结果，未保存；需要长期使用时到「数据碰撞」页保存为模型并运行"}
+        # 命中对象在两张表里的原始行（其余字段如单位、补贴项目、金额），证件类字段脱敏
+        rows_a = _rows_by_key(df_a, key_a)
+        rows_b = _rows_by_key(df_b, key_b or key_a) if rule == "intersection" else {}
+        sample = []
+        for h in hits[:20]:
+            k = str(h.get("key", "")).strip()
+            item = {"key": mask_key(k), "name": h.get("label", ""), "reason": h.get("reason", "")}
+            if rows_a.get(k):
+                item["rows_a"] = rows_a[k][:5]
+            if rows_b.get(k):
+                item["rows_b"] = rows_b[k][:5]
+            sample.append(item)
+        return {"rule": rule, "dataset_a": na, "dataset_b": nb, "total_hits": len(hits), "sample": sample,
+                "note": "试算结果，未保存；rows_a / rows_b 为命中对象在两张表中的原始行；需要长期使用时到「数据碰撞」页保存为模型并运行"}
+    finally:
+        db.close()
+
+
+_ID_COL = ("身份证", "证件", "证号", "身份号")
+
+
+def _mask_row(row: dict) -> dict:
+    from app.routers.supervise import mask_key
+    return {str(k): (mask_key(str(v)) if any(x in str(k) for x in _ID_COL) else ("" if str(v) == "nan" else v))
+            for k, v in row.items()}
+
+
+def _rows_by_key(df, key: str) -> dict:
+    out: dict[str, list] = {}
+    if df is None or key not in df.columns:
+        return out
+    for rec in df.to_dict(orient="records"):
+        k = str(rec.get(key, "")).strip()
+        if k:
+            out.setdefault(k, []).append(_mask_row(rec))
+    return out
+
+
+@mcp.tool()
+def query_dataset(ticket: str, dataset_id: int, column: str = "", value: str = "", keyword: str = "",
+                  limit: int = 20) -> dict:
+    """查本部门某个数据集里的行：column + value 为某列等于某值（如 姓名=张某某），keyword 为任意列包含该词；
+    都不给时返回前若干行。证件号等字段脱敏。先用 list_datasets 看列名。ticket 为平台提供的数据凭证。"""
+    from app.routers.supervise import _dataset_df
+    db, err = _open(ticket)
+    if err:
+        return err
+    try:
+        try:
+            df, name = _dataset_df(db, int(dataset_id))
+        except Exception:
+            return {"error": "数据集不存在（只能用本部门上传的数据集）"}
+        if column and column not in df.columns:
+            return {"error": f"列「{column}」不存在，可用列：{'、'.join(map(str, df.columns))}"}
+        recs = df.to_dict(orient="records")
+        if column and value:
+            recs = [r for r in recs if str(r.get(column, "")).strip() == str(value).strip()]
+        if keyword:
+            recs = [r for r in recs if any(keyword in str(v) for v in r.values())]
+        _log(db, "query_dataset", {"dataset_id": dataset_id, "matched": len(recs)})
+        return {"dataset": name, "columns": [str(c) for c in df.columns], "matched": len(recs),
+                "rows": [_mask_row(r) for r in recs[:max(1, min(limit, 100))]]}
     finally:
         db.close()
 
