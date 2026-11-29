@@ -10,7 +10,7 @@ import {
 } from '@ant-design/icons'
 import { api, errMsg } from '../api/client'
 import PageHeader from '../components/PageHeader'
-import ToolAssistant from '../components/nexent/ToolAssistant'
+import ToolAssistant, { AssistantDock } from '../components/nexent/ToolAssistant'
 
 interface Row_ {
   date: string; time: string; summary: string; counterparty: string
@@ -211,14 +211,13 @@ export default function Bank() {
   ]
 
   return (
+    <AssistantDock scene="data_assist" prompts={['本部门有哪些资金流水？各自的流入流出和风险提示是什么？',
+        '列出单笔 10 万元以上的流出交易，按金额从大到小', '按对手方汇总往来金额，列出前 10 名']}>
     <>
       <PageHeader icon={<BankOutlined />} title="银行流水清洗与分析"
         subtitle="解析 → 列映射（三级回退）→ 完整性质检 → 标准化 → 规则筛查 → 人工研判"
         extra={
           <Space>
-            <ToolAssistant scene="data_assist" prompts={['本部门有哪些资金流水？各自的流入流出和风险提示是什么？',
-            '列出单笔 10 万元以上的流出交易，按金额从大到小',
-            '本部门有哪些数据集？用名册和补贴明细按身份证号试算交集碰撞']} />
             <span>大额阈值（元）：</span>
             <InputNumber min={1000} step={10000} value={threshold} onChange={setThreshold} style={{ width: 110 }} />
             <Upload accept=".csv,.xlsx,.xls" showUploadList={false} beforeUpload={(f) => { (window as any).__bankFile = f; return doParse(f) }}>
@@ -449,5 +448,6 @@ export default function Bank() {
         )}
       </Drawer>
     </>
+    </AssistantDock>
   )
 }

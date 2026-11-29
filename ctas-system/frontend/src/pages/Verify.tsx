@@ -11,7 +11,7 @@ import {
 } from '@ant-design/icons'
 import { api, errMsg } from '../api/client'
 import PageHeader from '../components/PageHeader'
-import ToolAssistant from '../components/nexent/ToolAssistant'
+import { AssistantDock } from '../components/nexent/ToolAssistant'
 import GongwenPreview from './verify/GongwenPreview'
 import { RuleLibraryDrawer, TemplateLibraryDrawer } from './verify/Libraries'
 import {
@@ -260,8 +260,6 @@ export default function Verify() {
     <PageHeader icon={<FileSearchOutlined />} title="文书校验 · 公文规范化"
       subtitle="导入素材 → 识别公文要素 → 规范标点、序数、日期 → 校验与智能校对 → 输出符合 GB/T 9704—2012 的 Word"
       extra={<Space wrap>
-        <ToolAssistant scene="doc_assist" prompts={['帮我校验下面这段文书，按严重程度列出问题和改法：',
-          '这句话里的法规引用对不对：依据《中国共产党纪律处分条例》第九十七条……', '本部门最近有哪些文书？']} />
         <Button icon={<SnippetsOutlined />} onClick={() => setTplOpen(true)}>文书模板库</Button>
         <Button icon={<DatabaseOutlined />} onClick={() => setRulesOpen(true)}>质检规则库</Button>
         {sess && <Button icon={<ReloadOutlined />} onClick={() => setStep(0)}>重新导入</Button>}
@@ -572,6 +570,8 @@ export default function Verify() {
   )
 
   return (
+    <AssistantDock scene="doc_assist" prompts={['帮我校验下面这段文书，按严重程度列出问题和改法：',
+        '这句话里的法规引用对不对：依据《中国共产党纪律处分条例》第九十七条……', '本部门最近有哪些文书？']}>
     <>
       {header}
       <Card className="gw-card">
@@ -586,5 +586,6 @@ export default function Verify() {
       <TemplateLibraryDrawer open={tplOpen} onClose={() => setTplOpen(false)} draftText={sess ? draftText : undefined}
         onUse={(content) => { setTplOpen(false); setPaste(content); doImport({ text: content }) }} />
     </>
+    </AssistantDock>
   )
 }

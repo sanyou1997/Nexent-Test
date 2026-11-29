@@ -359,6 +359,12 @@ with TestClient(app) as c:
           and "error" in M.query_bank_statement(ticket=tk2, statement_id=bs_id))
     pc = M.preview_collision(ticket=tk1, dataset_a=da["id"], dataset_b=db_["id"], key_a="身份证号")
     check("MCP 数据：碰撞试算（不写命中清单）", pc.get("total_hits") == 3 and "*" in pc["sample"][0]["key"])
+    rb = (pc["sample"][0].get("rows_b") or [{}])[0]
+    check("MCP 数据：碰撞返回命中对象在两表中的原始行（证件号脱敏）",
+          bool(pc["sample"][0].get("rows_a")) and rb.get("姓名", "").startswith("人员") and "*" in str(rb.get("身份证号", "")))
+    qd = M.query_dataset(ticket=tk1, dataset_id=da["id"], column="姓名", value="人员1")
+    check("MCP 数据：按列查数据集行，只限本部门", qd.get("matched") == 1 and "*" in str(qd["rows"][0]["身份证号"])
+          and "error" in M.query_dataset(ticket=tk2, dataset_id=da["id"]))
     check("MCP 数据：不能用其他部门的数据集试算", "error" in M.preview_collision(
         ticket=tk2, dataset_a=da["id"], dataset_b=db_["id"], key_a="身份证号"))
     check("MCP 数据：命中清单只查本部门", key in {m["model_key"] for m in M.list_collision_hits(ticket=tk1)["models"]}
