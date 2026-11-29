@@ -84,18 +84,51 @@ python -X utf8 restore.py review-settings --account $account
 
 ## 纪检监察业务辅助平台（ctas-system）
 
-`ctas-system/` 是与本机 Nexent 同机运行的工具平台：材料识别、录音转写、档案数字化、文书起草与校验（含公文规范化）、资金流水分析、数据碰撞、法规问答、历史报告库，以及审理辅助系统。部门为第一、第二、第三监督检查室和审查调查室，部门之间数据完全隔离，每个部门只看得到本部门上传的数据及其处理过程和结果。平台的场景智能体、法规知识库和 MCP 工具都接入本机 Nexent。平台用独立的 Compose 项目 `ctas` 部署，默认端口 8090，`restore.py` 不会改动它。完整步骤见 [ctas-system/Docker部署说明.md](ctas-system/Docker部署说明.md) 第九节。
+`ctas-system/` 是与本机 Nexent 同机运行的工具平台：材料识别、录音转写、档案数字化、文书起草与校验（含公文规范化）、资金流水分析、数据碰撞、法规问答、历史报告库，以及审理辅助系统。文书工具和数据分析页面右侧常驻文书助手、数据分析助手，可用对话完成起草、校验、流水筛查和碰撞试算。部门为第一、第二、第三监督检查室和审查调查室，部门之间数据完全隔离，每个部门只看得到本部门上传的数据及其处理过程和结果。平台用独立的 Compose 项目 `ctas` 部署，默认端口 8090，`restore.py` 不会改动它。完整说明见 [ctas-system/Docker部署说明.md](ctas-system/Docker部署说明.md)。
 
-首次部署和以后每次更新，都在本项目根目录运行同一组命令。Linux 在终端运行，Windows 在 Git Bash 中运行：
+### 新电脑首次部署
 
-```sh
+需要 Git、Python 3.10+、Docker Compose v2，以及访问 GitHub、拉取镜像的网络；Windows 使用 Docker Desktop 的 Linux 容器和 Git for Windows。
+
+1. 按上文“新电脑首次安装”取得本仓库并启动 Nexent：
+
+   ```powershell
+   git clone https://github.com/sanyou1997/Nexent-Test.git
+   cd Nexent-Test
+   python -X utf8 restore.py prepare
+   ```
+
+   编辑 `.local/nexent/deploy/env/.env` 填好本机的凭据、访问地址和端口，启动 Docker Desktop 后运行：
+
+   ```powershell
+   python -X utf8 restore.py start
+   ```
+
+2. 打开 [本机 Nexent](http://127.0.0.1:3000)，注册并登录放业务智能体的账号（即平台租户），在“模型配置”添加对话模型和向量模型并分别测试连通。部门租户的模型配置从这个账号复制，缺少任一模型部署都会失败。“文件解析”里的 OCR、ASR 服务按需配置。上文导入“纪委案件审理辅助”智能体的步骤与业务平台无关，可以不做。
+
+3. 在本项目根目录部署业务平台并为每个部门开通 Nexent 租户。Linux 在终端运行，Windows 在 Git Bash 中运行：
+
+   ```sh
+   sh ctas-system/scripts/deploy.sh <Nexent 账号邮箱> --dept-tenants
+   ```
+
+   脚本可重复运行，不需要账号密码。它首次生成带随机密钥的 `ctas-system/.env`，构建并启动平台，再接入平台租户：写入 API Key、关闭智能体记忆、让识别服务跟随“文件解析”、同步法规知识库、注册 MCP、安装 6 个场景智能体。`--dept-tenants` 为每个业务部门建 Nexent 服务账号与租户（`ctas-<部门编码>@ctas.local`，口令随机且不输出，只供平台调用），复制模型配置，再分别装好法规知识库、部门级 MCP 和同一套场景智能体，各部门在 Nexent 中的会话、附件和调用记录分开存放。邮箱和 `--dept-tenants` 首次填写后记入 `.env`，以后可省略；`--shared-tenant` 改回全平台共用一个租户。加 `--check` 会在最后运行全模块功能检查（约 5–10 分钟）。
+
+4. 打开 [业务平台](http://127.0.0.1:8090)，用 admin 登录后立即修改口令；演示账号 jc1、jc2、jc3、scdc 的口令是公开的，在“用户管理”重置或停用，再为各部门建正式账号。在“系统管理 → Nexent 接入 → 部门租户”确认四个部门都显示“已接入 · 智能体 6 个”。
+
+### 已部署电脑更新
+
+在本项目根目录先拉取更新，再重跑部署脚本。部署前会自动备份业务库到 `ctas-system/backups/`；若 Nexent 也有更新，加 `--nexent`，脚本会先运行 `restore.py start`。
+
+```powershell
 git pull --ff-only
-sh ctas-system/scripts/deploy.sh --nexent <Nexent 账号邮箱>
 ```
 
-`--nexent` 会先运行 `restore.py start` 更新 Nexent，只更新业务平台时可以省略。账号邮箱填放业务智能体的 Nexent 账号，该账号须已配好对话模型和向量模型。邮箱首次填写后记入 `ctas-system/.env`，以后可省略。脚本不需要账号密码，可重复运行。它会检查环境，首次生成带随机密钥的 `.env`，升级前备份业务库，然后构建并启动平台，再完成 Nexent 接入：写入 API Key、关闭该账号的智能体记忆、让识别服务跟随“文件解析”、同步法规知识库、注册 MCP、安装场景智能体。加 `--check` 会在最后运行全模块功能检查。加 `--dept-tenants` 会为每个部门开通独立的 Nexent 租户（同一套场景智能体装进各租户，各部门在 Nexent 中的会话、附件和调用记录分开存放），该选项记入 `.env`，以后可省略；`--shared-tenant` 改回全平台共用一个租户。
+```sh
+sh ctas-system/scripts/deploy.sh
+```
 
-完成后用 admin 登录修改密码，在“用户管理”重置或停用演示账号，在“部门与权限”按实际机构调整。`ctas-system/.env` 保存数据库密码等密钥，请勿删除或重新生成。此目录的代码由开发仓库的 `scripts/publish_to_nexent_test.sh` 同步，请在开发仓库修改，不要直接改这里。
+新增部门后重跑部署即可为其开通 Nexent 租户。`ctas-system/.env` 保存数据库密码等密钥，请勿删除或重新生成。此目录的代码由开发仓库的 `scripts/publish_to_nexent_test.sh` 同步，请在开发仓库修改，不要直接改这里。
 
 ## 数据库与账号的关系
 
