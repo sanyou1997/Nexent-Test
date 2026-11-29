@@ -92,6 +92,12 @@ python -X utf8 restore.py review-settings --account $account
 
 1. 启动本仓库自带的 Nexent。Nexent 不用另外下载安装：本仓库带有改动后的部分（`overlay/`），`restore.py prepare` 按固定版本取得上游 v2.8.5 源码并应用这些改动，`restore.py start` 构建并启动。业务平台的部署脚本要用到正在运行的 Nexent，所以新电脑上先做这一步（与上文“新电脑首次安装”相同）；已经在运行本仓库 Nexent 的电脑跳过第 1、2 步，直接从第 3 步开始。
 
+   | 项目 | 地址 / 位置 |
+   | --- | --- |
+   | Nexent 上游源码 | <https://github.com/ModelEngine-Group/nexent>，固定为 v2.8.5（提交 `628b53d`），由 `restore.py prepare` 自动克隆，无需手动下载 |
+   | 本机安装位置 | `.local/nexent`（上游源码 + `overlay/` 中的改动）；部署配置 `.local/nexent/deploy/env/.env` |
+   | 启动后的访问地址 | Nexent 工作台 <http://127.0.0.1:3000>；业务平台 <http://127.0.0.1:8090>（第 3 步之后） |
+
    ```powershell
    git clone https://github.com/sanyou1997/Nexent-Test.git
    cd Nexent-Test
