@@ -7,7 +7,7 @@
 新电脑只需取得本仓库。审理智能体模板、9 份法规原文和法规 MCP 都在 Git 中。10.4 GB 的旧机本地服务包是可选备份，可以跳过。若要带走在界面里另行修改过的提示词或工具设置，额外复制最新导出的智能体 JSON。以下命令在 PowerShell 执行。首次使用先克隆项目。
 
 ```powershell
-git clone https://github.com/sanyou1997/Nexent-Test.git
+git clone https://gitcode.com/sanyou19972026/Nexent-Test.git
 cd Nexent-Test
 python -X utf8 restore.py prepare
 ```
@@ -99,7 +99,7 @@ python -X utf8 restore.py review-settings --account $account
    | 启动后的访问地址 | Nexent 工作台 <http://127.0.0.1:3000>；业务平台 <http://127.0.0.1:8090>（第 3 步之后） |
 
    ```powershell
-   git clone https://github.com/sanyou1997/Nexent-Test.git
+   git clone https://gitcode.com/sanyou19972026/Nexent-Test.git
    cd Nexent-Test
    python -X utf8 restore.py prepare
    ```
