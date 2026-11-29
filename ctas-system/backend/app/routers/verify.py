@@ -665,7 +665,9 @@ def _run_checks(segs: list[tuple[str, str]], db: Session, full_text: str,
     # ---- 文本连贯性（离线规则 + 联网智能复核）----
     if do_format:
         items += _check_coherence(full_text)
-        items += _check_coherence_llm(full_text, user)
+        # 智能体经 MCP 调用时没有平台用户（user=None）：不再嵌套调用智能体（调用方本身就是智能体）
+        if user is not None:
+            items += _check_coherence_llm(full_text, user)
 
     # 无位置的全文级问题补齐字段，便于前端统一处理
     for it in items:
@@ -687,9 +689,10 @@ def _run_checks(segs: list[tuple[str, str]], db: Session, full_text: str,
     out_segs = [{"locate": l, "text": t} for l, t in segs[:MAX_SEGMENTS_OUT]]
     result = {"items": items, "score": score, "stats": stats, "source": source,
               "segments": out_segs, "truncated": len(segs) > MAX_SEGMENTS_OUT}
-    audit.write_log(db, user.id, user.username, action="document_verify",
-                    detail={"chars": len(full_text), "score": score, "source": source,
-                            "errors": stats["errors"], "warns": stats["warns"]})
+    if user is not None:   # MCP 调用由工具自己留痕
+        audit.write_log(db, user.id, user.username, action="document_verify",
+                        detail={"chars": len(full_text), "score": score, "source": source,
+                                "errors": stats["errors"], "warns": stats["warns"]})
     return result
 
 

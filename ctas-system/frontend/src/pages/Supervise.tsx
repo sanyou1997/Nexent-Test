@@ -14,6 +14,7 @@ import { useAuth } from '../auth'
 import PipelineStudio from './PipelineStudio'
 import AlertFeedback from '../components/AlertFeedback'
 import PageHeader from '../components/PageHeader'
+import ToolAssistant from '../components/nexent/ToolAssistant'
 
 const LEVEL_COLOR: Record<string, string> = { 高: 'red', 中: 'orange', 低: 'green', 提示: 'blue' }
 const CATE_COLOR: Record<string, string> = {
@@ -156,7 +157,9 @@ export default function Supervise() {
       <PageHeader
         icon={<ExperimentOutlined />}
         title="数据碰撞"
-        subtitle="上传本部门数据集 → 选关联字段与比对规则（交集 / 重复 / 阈值 / 包含）→ 碰撞生成命中 · 支持零代码拖拽建模 · 数据与结果只归本部门" />
+        subtitle="上传本部门数据集 → 选关联字段与比对规则（交集 / 重复 / 阈值 / 包含）→ 碰撞生成命中 · 支持零代码拖拽建模 · 数据与结果只归本部门"
+        extra={<ToolAssistant scene="data_assist" prompts={['本部门有哪些数据集？各有哪些列？',
+          '用公职人员名册和惠民补贴发放明细，按身份证号试算交集碰撞', '查看已有碰撞模型的命中情况，哪些已判为误报？']} />} />
 
       <Tabs activeKey={tab} onChange={setTab} items={[
         {

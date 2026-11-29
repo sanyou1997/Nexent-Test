@@ -12,6 +12,7 @@ import {
 import { api, errMsg } from '../api/client'
 import { useAuth } from '../auth'
 import PageHeader from '../components/PageHeader'
+import ToolAssistant from '../components/nexent/ToolAssistant'
 import DocReviewModal from '../components/nexent/DocReviewModal'
 
 interface FieldRule { required?: boolean; type?: string; max_len?: number; hint?: string }
@@ -373,7 +374,12 @@ export default function Documents() {
         icon={<FileTextOutlined />}
         title="审理文书库"
         subtitle="流程生成、模板生成、智能体生成的文书统一归档：人工修改留痕 → 智能体校对 / 润色（另存新版本）→ 审理确认定稿"
-        extra={<Button type="primary" icon={<FileAddOutlined />} onClick={() => setOpen(true)}>生成文书</Button>} />
+        extra={<Space>
+          <ToolAssistant scene="doc_assist" prompts={['有哪些文书模板可用？各需要填哪些要素？',
+            '用初核报告模板起草：被反映人赵某，某镇农业服务中心主任，虚报种植面积套取补贴 9.2 万元，建议立案',
+            '帮我校验下面这段文书，按严重程度列出问题和改法：']} />
+          <Button type="primary" icon={<FileAddOutlined />} onClick={() => setOpen(true)}>生成文书</Button>
+        </Space>} />
       <Row gutter={16} align="top">
         <Col xs={24} xxl={17}>
           <Card size="small" style={{ marginBottom: 12 }}>
@@ -537,6 +543,8 @@ export default function Documents() {
       <Drawer title={detail?.title} open={!!detail} width={860} onClose={() => setDetail(null)}
         extra={detail && (
           <Space>
+            <ToolAssistant scene="doc_assist" buttonText="文书助手" subject={{ kind: 'document', id: detail.id, title: detail.title }}
+              prompts={['校验这份文书，按严重程度列出问题和改法', '核对文中引用的法规条款是否准确', '在不改变事实的前提下润色这份文书']} />
             {detail.status !== '已定稿' && (
               <Button icon={<RobotOutlined />} onClick={() => setReviewOpen(true)}>智能体校对 / 润色</Button>
             )}

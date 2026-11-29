@@ -224,13 +224,53 @@ def _fmt_day(dt) -> str:
     return dt.strftime("%Y-%m-%d") if dt else "—"
 
 
-SUBJECT_KINDS = {"trial": "审理事项"}   # 业务办理模块下线后，只有审理事项可附带上下文
+# 可在其页面内发起对话、并附带上下文的对象（都受部门范围限制：别的部门的对象一律「不存在」）
+SUBJECT_KINDS = {"trial": "审理事项", "document": "文书", "bank": "资金流水"}
+
+
+def _document_context(db: Session, did: int) -> dict:
+    d = db.get(Document, did)
+    if not d:
+        raise HTTPException(404, "文书不存在")
+    text = "\n".join([
+        "【当前文书（由纪检监察业务平台提供，仅供本次对话使用）】",
+        f"document_id：{d.id}；标题：{d.title}；状态：{d.status}；案件：{d.case_name or '—'}",
+        "正文：", (d.content or "")[:6000] + ("…（已截断，可用 get_document 取全文）" if len(d.content or "") > 6000 else ""),
+    ])
+    return {"kind": "document", "id": d.id, "title": d.title[:80], "text": text, "chars": len(text)}
+
+
+def _bank_context(db: Session, bid: int) -> dict:
+    from app.models import BankStatement
+    b = db.get(BankStatement, bid)
+    if not b:
+        raise HTTPException(404, "资金流水不存在")
+    an = b.analysis or {}
+    risks = an.get("risk_points") or [{"type": a.get("type"), "reason": a.get("reason")}
+                                      for a in (an.get("anomalies") or [])[:8]]
+    lines = [
+        "【当前资金流水（由纪检监察业务平台提供，仅供本次对话使用）】",
+        f"statement_id：{b.id}；文件：{b.filename}；户名：{b.account_name or '—'}；有效笔数：{b.row_count}；"
+        f"流入 {b.total_in:,.2f} 元，流出 {b.total_out:,.2f} 元；完整度：{b.completeness_level or '—'}",
+    ]
+    if an.get("summary"):
+        lines.append("规则筛查摘要：" + str(an["summary"])[:600])
+    if risks:
+        lines.append("风险提示：" + "；".join(f"{r.get('type')}：{str(r.get('reason') or r.get('desc') or '')[:80]}"
+                                        for r in risks[:8]))
+    lines.append("明细与对手方汇总可用 query_bank_statement（statement_id 如上）按条件查询。")
+    text = "\n".join(lines)
+    return {"kind": "bank", "id": b.id, "title": b.filename[:80], "text": text, "chars": len(text)}
 
 
 def build_context(db: Session, kind: str, sid: int) -> dict:
     if kind == "trial":
         ctx = build_trial_context(db, sid)
         return {**ctx, "kind": "trial", "id": sid}
+    if kind == "document":
+        return _document_context(db, sid)
+    if kind == "bank":
+        return _bank_context(db, sid)
     raise HTTPException(400, f"不支持的业务对象类型：{kind}")
 
 
@@ -563,8 +603,10 @@ async def chat(body: ChatIn, user: User = Depends(get_current_user), db: Session
     kind, sid = ("trial", body.trial_id) if body.trial_id else ((body.subject_kind or ""), body.subject_id)
     if kind and kind not in SUBJECT_KINDS:
         raise HTTPException(400, f"不支持的业务对象类型：{kind}")
-    if kind and sid and not db.get(Trial, sid):
-        raise HTTPException(404, f"{SUBJECT_KINDS[kind]}不存在")
+    if kind and sid:
+        from app.models import BankStatement
+        if not db.get({"trial": Trial, "document": Document, "bank": BankStatement}[kind], sid):
+            raise HTTPException(404, f"{SUBJECT_KINDS[kind]}不存在")
     if not sid:
         kind = ""
     trial_id = sid if kind == "trial" else None

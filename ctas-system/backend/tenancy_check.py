@@ -329,6 +329,46 @@ with TestClient(app) as c:
     check("MCP：类案检索不带凭证只查平台语料，带凭证含本部门上传", rid1 not in sr0 and rid1 in sr1)
     reg = M.get_regulation_article(law="中国共产党纪律处分条例", article_no="第一条")
     check("MCP：法规库为共享内容，无需凭证", "error" not in reg)
+
+    # 文书助手 / 数据分析助手的工具：同样只限凭证所属部门
+    from app.models import BankStatement  # noqa: E402
+    with scoped("JC1") as s:
+        bs = BankStatement(filename=f"流水{TAG}.xlsx", account_name="一室测试户", row_count=2, total_in=100.0, total_out=250000.0,
+                           cleaned=[{"date": "2026-01-02", "summary": "转账", "counterparty": f"对手{TAG}", "amount": 250000.0,
+                                     "in": 0.0, "out": 250000.0},
+                                    {"date": "2026-01-03", "summary": "利息", "counterparty": "银行", "amount": 100.0,
+                                     "in": 100.0, "out": 0.0}], analysis={})
+        s.add(bs)
+        s.commit()
+        bs_id = bs.id
+    check("MCP 文书：模板列表含平台模板与本部门模板，不含其他部门模板",
+          own["id"] in {x["template_id"] for x in M.list_doc_templates(ticket=tk1)["items"]}
+          and own["id"] not in {x["template_id"] for x in M.list_doc_templates(ticket=tk2)["items"]})
+    rd = M.render_doc_template(ticket=tk1, template_id=own["id"], fields={})
+    check("MCP 文书：按模板起草，缺的要素标待补充", rd.get("pending", 0) >= 1 and "〔待补充〕" in rd.get("content", ""))
+    check("MCP 文书：不能用其他部门的模板", "error" in M.render_doc_template(ticket=tk2, template_id=own["id"], fields={}))
+    vr = M.verify_document_text(ticket=tk1, text="经查，张某某违反中央八项规定精神，再接再励。")
+    check("MCP 文书：文书校验引擎可用", isinstance(vr.get("items"), list) and vr.get("score") is not None,
+          f"{len(vr.get('items') or [])} 项")
+    check("MCP 文书：文书库只查本部门", d1["id"] in {x["document_id"] for x in M.list_documents(ticket=tk1)["items"]}
+          and d1["id"] not in {x["document_id"] for x in M.list_documents(ticket=tk2)["items"]}
+          and "error" in M.get_document(ticket=tk2, document_id=d1["id"]))
+    qb = M.query_bank_statement(ticket=tk1, statement_id=bs_id, min_amount=100000)
+    check("MCP 数据：流水筛查只查本部门", qb.get("matched") == 1 and qb["transactions"][0]["direction"] == "流出"
+          and bs_id not in {x["statement_id"] for x in M.list_bank_statements(ticket=tk2)["items"]}
+          and "error" in M.query_bank_statement(ticket=tk2, statement_id=bs_id))
+    pc = M.preview_collision(ticket=tk1, dataset_a=da["id"], dataset_b=db_["id"], key_a="身份证号")
+    check("MCP 数据：碰撞试算（不写命中清单）", pc.get("total_hits") == 3 and "*" in pc["sample"][0]["key"])
+    check("MCP 数据：不能用其他部门的数据集试算", "error" in M.preview_collision(
+        ticket=tk2, dataset_a=da["id"], dataset_b=db_["id"], key_a="身份证号"))
+    check("MCP 数据：命中清单只查本部门", key in {m["model_key"] for m in M.list_collision_hits(ticket=tk1)["models"]}
+          and key not in {m["model_key"] for m in M.list_collision_hits(ticket=tk2)["models"]})
+    check("MCP 数据：不带凭证一律拒绝", all("error" in f(ticket="") for f in (M.list_bank_statements, M.list_datasets,
+                                                                          M.list_documents, M.list_doc_templates)))
+    cx1 = c.get(f"/api/nexent/context/document/{d1['id']}", headers=J1)
+    cx2 = c.get(f"/api/nexent/context/bank/{bs_id}", headers=J2)
+    check("页面上下文：本部门文书可附带，其他部门的流水 404", cx1.status_code == 200 and "document_id" in cx1.json().get("text", "")
+          and cx2.status_code == 404)
     from app.routers.nexent import _strip_ticket  # noqa: E402
     check("会话历史不展示凭证", _strip_ticket(f"【数据凭证】{tk1}（…）\n问题") == "问题")
     sig = tenancy.sign_ref("nexent-attachment", "s3://x/a.pdf", j1_id)
