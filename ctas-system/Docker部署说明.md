@@ -186,7 +186,7 @@ sh ctas-system/scripts/deploy.sh <Nexent 账号邮箱>     # 首次；邮箱记�
 
 以下为手动步骤，用于脚本失败时排查或单独执行某一步。按顺序检查，已做过的步骤跳过即可（脚本均幂等）。
 
-**0. 取得代码**：业务平台随 Nexent 部署仓库 [Nexent-Test](https://github.com/sanyou1997/Nexent-Test) 的 `ctas-system/` 子目录发布。
+**0. 取得代码**：业务平台随 Nexent 部署仓库 [Nexent-Test](https://gitcode.com/sanyou19972026/Nexent-Test) 的 `ctas-system/` 子目录发布。
 
 - 开发机：在本仓库提交后运行 `sh scripts/publish_to_nexent_test.sh`，把已提交的代码同步到本机 Nexent-Test 克隆的 `ctas-system/` 并提交（不带本仓库的提交历史与作者信息），检查后在 Nexent-Test 中 `git push`。
 - 部署机：在 Nexent-Test 根目录 `git pull --ff-only`，以下命令都在 `Nexent-Test/ctas-system` 下执行。`.env` 不入库，`git pull` 不会覆盖它。Nexent 本身照 Nexent-Test 的 README 用 `restore.py start` 更新，两者互不影响（业务平台的 Compose 项目名固定为 `ctas`）。
