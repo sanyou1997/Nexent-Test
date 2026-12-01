@@ -703,6 +703,44 @@ with TestClient(app) as c:
     h0 = retrieve.retrieve(db, "党员受到警告处分一年内")["hits"]
     check("正式条款优先于参考资料", h0 and h0[0]["status"] == "现行有效", f"{h0[0]['regulation']} {h0[0]['article_no']}" if h0 else "")
     db.close()
+    # 升级补齐：老库缺的法规按夹具补入一次；管理员改过的状态、已有条文不动
+    from app import demo_data  # noqa: E402
+    from app.models import Regulation, RegulationArticle  # noqa: E402
+    db = SessionLocal()
+    wz = db.query(Regulation).filter(Regulation.title == "中国共产党问责条例").one()
+    n_art = db.query(RegulationArticle).filter(RegulationArticle.regulation_id == wz.id).count()
+    db.query(RegulationArticle).filter(RegulationArticle.regulation_id == wz.id).delete()
+    db.delete(wz)
+    gd = db.query(Regulation).filter(Regulation.status == "业务指引").first()
+    gd_id, gd.status = gd.id, "未核实"
+    total = db.query(Regulation).count()
+    dirty = (db.query(RegulationArticle).join(Regulation, Regulation.id == RegulationArticle.regulation_id)
+             .filter(Regulation.title.contains("衔接办法")).order_by(RegulationArticle.id.desc()).first())
+    clean_text, dirty_id = dirty.content, dirty.id
+    dirty.content = clean_text + "程思律师简介……工作电话"
+    db.get(PlatformMeta, demo_data.GUIDES_KEY).value = "v2"
+    db.commit()
+    n_add = demo_data.ensure_guides(db)
+    wz2 = db.query(Regulation).filter(Regulation.title == "中国共产党问责条例").one_or_none()
+    check("升级补齐：缺的法规按夹具补入（条文齐全），管理员改过的状态不覆盖", n_add == 2 and wz2 is not None
+          and db.query(RegulationArticle).filter(RegulationArticle.regulation_id == wz2.id).count() == n_art
+          and db.get(Regulation, gd_id).status == "未核实" and db.query(Regulation).count() == total, f"补入 {n_add} 部")
+    check("升级补齐：条文末尾的网页残留被清掉，正文不变", db.get(RegulationArticle, dirty_id).content == clean_text)
+    left = [a.id for a in db.query(RegulationArticle).all() if any(j in a.content for j in demo_data._JUNK)]
+    check("法规库里没有网页残留", not left, str(left[:5]))
+    check("升级补齐：只执行一次", demo_data.ensure_guides(db) == 0)
+    db.get(Regulation, gd_id).status = "业务指引"
+    db.commit()
+    db.close()
+    # 随代码提供的知识库成品与当前导出一致（CTAS_KB_SNAPSHOT 指向 knowledge_base 目录时检查）
+    snap = os.environ.get("CTAS_KB_SNAPSHOT", "")
+    if snap and os.path.isdir(snap):
+        db = SessionLocal()
+        cur = kb_export.build(db)
+        db.close()
+        man = json.load(open(os.path.join(snap, "manifest.json"), encoding="utf-8"))
+        check("knowledge_base 成品与法规库一致", set(man) == set(cur) and all(
+            open(os.path.join(snap, f), encoding="utf-8").read() == v["text"] for f, v in cur.items()), f"{len(man)} 部")
     regs = c.get("/api/regulations", headers=A).json()
     rg = next(r for r in regs if r["status"] == "历史文本")
     check("法规状态：管理员可调整，其他账号不能", c.put(f"/api/regulations/{rg['id']}/status", headers=J1, json={"status": "业务指引"}).status_code == 403
