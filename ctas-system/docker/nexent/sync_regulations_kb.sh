@@ -29,5 +29,10 @@ case "$RESULT" in
   *) echo "法规知识库同步失败：$(grep -E "同步中止|Error" "$ERRF" | tail -1)" >&2; rm -f "$ERRF"; exit 3 ;;
 esac
 
+case "$RESULT" in
+  *'"still_processing": []'*) ;;
+  *) echo "注意：有法规还没入库完成，请稍后重跑本脚本补齐（已完成的会跳过）：$(printf '%s' "$RESULT" | sed -n 's/.*"still_processing": \[\([^]]*\)\].*/\1/p')" >&2 ;;
+esac
+
 echo "[4/4] 回写同步记录到业务平台（法规库页面据此显示各法规的联动状态）..."
 printf '%s\n' "$RESULT" | $X docker exec -i -w /app ctas python -m app.kb_sync record /tmp/ctas_kb/manifest.json
