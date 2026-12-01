@@ -51,6 +51,10 @@ docker cp "$ROOT/backend/platform_check.py" ctas:/app/platform_check.py
 docker cp "$ROOT/backend/ctas_selfcheck.py" ctas:/app/ctas_selfcheck.py
 docker cp "$ROOT/backend/tenancy_check.py" ctas:/app/tenancy_check.py
 docker cp "$ROOT/backend/stability_check.py" ctas:/app/stability_check.py
+if [ -d "$ROOT/knowledge_base" ]; then
+  $X docker exec ctas rm -rf /tmp/kb_snapshot
+  (cd "$ROOT" && tar -cf - knowledge_base) | $X docker exec -i ctas sh -c 'mkdir -p /tmp/kb_snapshot && tar -C /tmp/kb_snapshot -xf -'
+fi
 
 RC=0
 if [ "$WHAT" = all ] || [ "$WHAT" = platform ]; then
@@ -64,7 +68,7 @@ if [ "$WHAT" = all ] || [ "$WHAT" = selfcheck ]; then
 fi
 if [ "$WHAT" = all ] || [ "$WHAT" = tenancy ]; then
   echo "[+] 部门隔离自检 ..."
-  OUT=$($X docker exec -w /app ctas sh -c 'DATABASE_URL="${DATABASE_URL%/ctas}/ctas_check" python tenancy_check.py' 2>&1) || RC=1
+  OUT=$($X docker exec -w /app -e CTAS_KB_SNAPSHOT=/tmp/kb_snapshot/knowledge_base ctas sh -c 'DATABASE_URL="${DATABASE_URL%/ctas}/ctas_check" python tenancy_check.py' 2>&1) || RC=1
   echo "$OUT" | grep -E "^\[FAIL\]|自检|Error" || true
 fi
 if [ "$WHAT" = all ] || [ "$WHAT" = stability ]; then

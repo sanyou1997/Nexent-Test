@@ -101,26 +101,56 @@ def load_regulations(db: Session, reset: bool = False) -> int:
     return len(arts)
 
 
-GUIDES_KEY, GUIDES_VER = "kb_guides", "v2"
+GUIDES_KEY, GUIDES_VER = "kb_guides", "v3"
+
+
+# 网页转载时混入末条的残留（律师广告与电话、公众号尾巴、网页页脚）：从标记处截断
+_JUNK = ("程思律师简介", "来源：《纪检监察纪法适用研究》",
+         "（受权发布）中共中央办公厅印发《纪检监察机关处理检举控告工作规则》_新华网", "法律声明|联系我们|使用帮助")
+
+
+def _clean_articles(db: Session, sources: dict[str, str]) -> int:
+    """清理已有法规库条文里的网页残留（只截断标记之后的部分）；证据指引同时更新来源（注明刊载出处）。"""
+    n = 0
+    for mark in _JUNK:
+        for a in db.query(M.RegulationArticle).filter(M.RegulationArticle.content.contains(mark, autoescape=True)).all():
+            a.content = a.content[:a.content.index(mark)].rstrip()
+            a.tf_vector = embeddings.embed_local(f"{a.chapter or ''} {a.article_no or ''} {a.content}")
+            reg = db.get(M.Regulation, a.regulation_id)
+            if reg is not None and reg.status == "业务指引" and sources.get(reg.title):
+                reg.source = sources[reg.title]
+            n += 1
+    return n
 
 
 def ensure_guides(db: Session) -> int:
-    """一次性：原 CTAS 系统的证据指引（业务指引）、衔接文件（待核对）、实务整理（参考资料）进入问答与知识库。
-    已有的由「未核实」改标（管理员改成其他状态的不动）；库里没有的按夹具补入。每个版本只执行一次，之后由管理员维护。"""
-    from app.rag.status import GUIDE, PENDING, REFERENCE
+    """一次性：让已有法规库补齐知识库内容（新库由 load_regulations 整库载入，不走这里）。
+    - 原 CTAS 系统的证据指引（业务指引）、衔接文件（待核对）、实务整理（参考资料）由「未核实」改标，
+      管理员改成其他状态的不动；
+    - 夹具里应进知识库而库里没有的法规，按夹具补入（按知识库文件名判断是否已有，同一部法规换了标题写法不重复补）。
+    - 清掉条文末尾的网页残留（见 _clean_articles）。
+    每个版本只执行一次，之后由管理员维护；除网页残留外不改已有条文。"""
+    from app.kb_export import _filename
+    from app.rag.status import GUIDE, KB_STATUSES, PENDING, REFERENCE
     meta = db.get(M.PlatformMeta, GUIDES_KEY)
     if meta is not None and meta.value == GUIDES_VER:
         return 0
-    todo = (PENDING, REFERENCE) if meta is not None else (GUIDE, PENDING, REFERENCE)   # v1 已处理过证据指引
+    # v1 已处理证据指引，v2 已处理待核对与参考资料：管理员此后的调整不再覆盖
+    todo = {None: (GUIDE, PENDING, REFERENCE), "v1": (PENDING, REFERENCE)}.get(meta.value if meta else None, ())
     data = _load("regulations.json")
     arts = data.get("regulation_articles") or []
     have = {r.title: r for r in db.query(M.Regulation).all()}
+    short = {_filename(t) for t in have}
     n = 0
     for r in data.get("regulations") or []:
-        if r.get("status") not in todo:
+        if r.get("status") not in KB_STATUSES:
             continue
         obj = have.get(r["title"])
+        if obj is None and _filename(r["title"]) in short:
+            continue
         if obj is not None:
+            if r["status"] not in todo:
+                continue
             if obj.status == "未核实" and r["status"] != REFERENCE or obj.status == r["status"] and obj.source != r["source"]:
                 obj.status, obj.source, obj.is_official = r["status"], r["source"], False
                 n += 1
@@ -136,6 +166,7 @@ def ensure_guides(db: Session) -> int:
                     f"{a.get('chapter') or ''} {a.get('article_no') or ''} {a.get('content') or ''}")
                 db.add(M.RegulationArticle(**row))
         n += 1
+    n += _clean_articles(db, {r["title"]: r.get("source", "") for r in data.get("regulations") or []})
     if meta is None:
         db.add(M.PlatformMeta(key=GUIDES_KEY, value=GUIDES_VER))
     else:
