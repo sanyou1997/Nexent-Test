@@ -77,6 +77,26 @@ def has_fingerprint(index: str, filename: str, fp: str) -> bool:
                                      "must": [{"match_phrase": {"content": f"同步指纹 {fp}"}}]}}) > 0
 
 
+def refresh(index: str) -> None:
+    try:
+        requests.post(f"{ES}/{index}/_refresh", headers=ES_HEADERS, timeout=30, verify=False)
+    except requests.RequestException:
+        pass
+
+
+async def wait_gone(index: str, names: list[str], vdb, seconds: int = 60) -> None:
+    """等旧文档确实从知识库文件列表里消失。Nexent 上传时按这份列表查重名：旧文档刚删还看得到时，
+    新文件会被改名成「原名_1」，之后按原名就找不到了。"""
+    low = {n.lower() for n in names}
+    for _ in range(max(1, seconds // 2)):
+        refresh(index)
+        listed = await ElasticSearchService.list_files(index, include_chunks=False, vdb_core=vdb)
+        left = {(f.get("file") or f.get("filename") or "").strip().lower() for f in listed.get("files", [])} & low
+        if not left:
+            return
+        await asyncio.sleep(2)
+
+
 def safe_chunks(index: str, manifest: dict) -> dict:
     try:
         return {n: chunks_of(index, n) for n in manifest}
@@ -161,6 +181,8 @@ async def main():
             break
         for name in group:
             await drop(name)
+        if any(name in existing for name in group):
+            await wait_gone(index, group, vdb)
         files = [UploadFile(file=io.BytesIO((src / n).read_bytes()), filename=n,
                             headers=Headers({"content-type": "text/markdown"})) for n in group]
         errors, paths, names = await upload_files_impl("minio", files, None, index, uid,
@@ -169,7 +191,8 @@ async def main():
             print(json.dumps({"upload_errors": errors}, ensure_ascii=False))
         params = ProcessParams(chunking_strategy="by_title", source_type="minio", index_name=index,
                                authorization=generate_session_jwt(uid))
-        tasks = await trigger_data_process([{"path_or_url": x, "filename": n} for x, n in zip(paths, names)], params)
+        # 按原名入库（不用上传接口返回的去重名）：同名旧文档已删，去重名只会让下次比对找不到这部法规
+        tasks = await trigger_data_process([{"path_or_url": x, "filename": n} for x, n in zip(paths, group)], params)
         wait = set(group)
         while wait and a.wait and time.time() - t0 < a.wait:
             await asyncio.sleep(5)
