@@ -4,7 +4,7 @@
 #   2) 把 testdata/ 拷入 ctas 容器，分别运行 platform_check.py（全模块）、ctas_selfcheck.py（审理引擎 107 项）
 #      与 tenancy_check.py（部门隔离：部门布局 / 业务模块下线 / 各工具数据与过程结果隔离 / 共享内容只读 / 数据凭证）
 #   3) 删除克隆库；结果 JSON 拷回 scripts/platform_check.json
-# 用法：sh scripts/run_checks.sh [platform|selfcheck|tenancy|all]（默认 all）
+# 用法：sh scripts/run_checks.sh [platform|selfcheck|tenancy|stability|all]（默认 all）
 # 说明：检查会真实调用 OCR / ASR / Nexent 场景智能体（产生少量 Nexent 会话与调用记录），耗时约 5–10 分钟。
 set -e
 WHAT="${1:-all}"
@@ -21,13 +21,14 @@ echo "      克隆库内恢复演示账号（默认密码、启用、默认部�
 $X docker exec -i -w /app ctas sh -c 'DATABASE_URL="${DATABASE_URL%/ctas}/ctas_check" python -' <<'PY'
 import os
 assert os.environ["DATABASE_URL"].endswith("/ctas_check"), "只允许在克隆库上运行"
-from app import tenancy
+from app import migrate, tenancy
 from app.database import Base, SessionLocal, engine
 from app.models import Department, User
 from app.security import hash_password
 from app.seed import USERS
 
 Base.metadata.create_all(bind=engine)
+migrate.migrate(engine)
 db = SessionLocal()
 tenancy.bootstrap(db)
 depts = {d.code: d for d in db.query(Department)}
@@ -49,6 +50,7 @@ $X docker exec ctas rm -rf /tmp/testdata
 docker cp "$ROOT/backend/platform_check.py" ctas:/app/platform_check.py
 docker cp "$ROOT/backend/ctas_selfcheck.py" ctas:/app/ctas_selfcheck.py
 docker cp "$ROOT/backend/tenancy_check.py" ctas:/app/tenancy_check.py
+docker cp "$ROOT/backend/stability_check.py" ctas:/app/stability_check.py
 
 RC=0
 if [ "$WHAT" = all ] || [ "$WHAT" = platform ]; then
@@ -63,6 +65,11 @@ fi
 if [ "$WHAT" = all ] || [ "$WHAT" = tenancy ]; then
   echo "[+] 部门隔离自检 ..."
   OUT=$($X docker exec -w /app ctas sh -c 'DATABASE_URL="${DATABASE_URL%/ctas}/ctas_check" python tenancy_check.py' 2>&1) || RC=1
+  echo "$OUT" | grep -E "^\[FAIL\]|自检|Error" || true
+fi
+if [ "$WHAT" = all ] || [ "$WHAT" = stability ]; then
+  echo "[+] 对话稳定性自检 ..."
+  OUT=$($X docker exec -w /app ctas sh -c 'DATABASE_URL="${DATABASE_URL%/ctas}/ctas_check" python stability_check.py' 2>&1) || RC=1
   echo "$OUT" | grep -E "^\[FAIL\]|自检|Error" || true
 fi
 exit $RC

@@ -11,6 +11,7 @@ from app.deps import get_current_user
 from app.llm import provider
 from app.models import User
 from app.rag import retrieve
+from app.rag.status import TAGS
 from app.schemas import AskIn
 
 router = APIRouter(prefix="/api/qa", tags=["A1 法规问答"])
@@ -20,6 +21,8 @@ SYSTEM_PROMPT = (
     "回答必须完整成句、结构清晰：先给出明确结论，再标注所引用的条款号"
     "（如《中国共产党纪律处分条例》第十条），并可摘录条款关键原文佐证；"
     "如提供的条款不足以回答，必须明确回答'所提供法规条款中未找到依据'，不得编造。"
+    "条款后带标注的按标注使用：业务指引（证据指引）只用于说明应收集、审查哪些证据，不作为定性量纪依据；"
+    "文本待核对原件的，引用时注明须核对原件；参考资料只可帮助理解，不得作为依据引用。"
     "回答使用简体中文，不得只输出词语片段。"
 )
 
@@ -44,6 +47,8 @@ def _offline_answer(question: str, hits: list[dict]) -> str:
     parts: list[str] = []
     parts.append(f"【{intent}·依据检索】针对您的问题，最直接相关的是《{main['regulation']}》{main['article_no']}：")
     parts.append(f"「{main['content']}」")
+    if main.get("note"):
+        parts.append(f"（{main['note']}）")
     if len(hits) > 1:
         parts.append("\n另请参见以下相关条款：")
         for h in hits[1:4]:
@@ -90,7 +95,8 @@ def _sse(obj: dict) -> bytes:
 def _agent_query(question: str, hits: list[dict], weak: bool) -> str:
     """给「党纪法规问答」智能体的任务：平台本地检索结果只作候选线索；智能体在 Nexent 里用同源知识库做
     语义检索，并按条号取原文核对后作答（本地稀疏检索对口语化问法召回弱，不能由它决定拒答）。"""
-    ctx = "\n\n".join(f"《{h['regulation']}》{h['chapter']} {h['article_no']}：{h['content']}" for h in hits)
+    ctx = "\n\n".join(f"《{h['regulation']}》{h['chapter']} {h['article_no']}{TAGS.get(h.get('status'), '')}：{h['content']}"
+                      for h in hits)
     hint = ("平台本地检索的候选条款相关度较低，仅供参考，请以知识库检索结果为准" if weak
             else "平台法规库检索到的候选条款（可结合知识库检索补充，引用前请核对原文）")
     return f"{SYSTEM_PROMPT}\n\n问题：{question}\n\n{hint}：\n{ctx or '（无）'}"
@@ -100,7 +106,7 @@ def _agent_query(question: str, hits: list[dict], weak: bool) -> str:
 def ask_stream(data: AskIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """流式问答：先推平台法规库的检索条款（即时可见、可溯源），再转发「党纪法规问答」场景智能体的流式作答
     （智能体在 Nexent 里检索同源知识库并按条号取原文核对），最后给出定稿答案；任一环节不可用自动降级为离线合成。"""
-    from app.routers.nexent import _relay
+    from app.routers.nexent import _relay, _stream
 
     question = data.question.strip()
     result = retrieve.retrieve(db, question) if question else {"mode": "empty", "hits": []}
@@ -114,6 +120,8 @@ def ask_stream(data: AskIn, db: Session = Depends(get_db), user: User = Depends(
     audit.write_log(db, uid, uname, action="qa_ask",
                     detail={"question": question, "stream": True, "agent": agent if use_agent else "",
                             "top_citations": [h["article_no"] for h in hits[:3]]})
+
+    state: dict = {"cid": None, "answer": ""}
 
     async def gen():
         yield _sse({"type": "ctas_citations", "content": {"hits": hits, "refused": refused, "weak": weak}})
@@ -129,7 +137,6 @@ def ask_stream(data: AskIn, db: Session = Depends(get_db), user: User = Depends(
         meta = {"agent_name": agent, "agent_display_name": "党纪法规问答", "trial_id": None,
                 "title": f"法规问答：{question}"[:60], "with_context": False,
                 "tenant_ref": cfg.get("tenant_ref", nx.PLATFORM)}
-        state = {"cid": None, "answer": ""}
         t0 = time.time()
         async for chunk in _relay(cfg, payload, state, uid, uname, meta):
             yield chunk
@@ -145,7 +152,9 @@ def ask_stream(data: AskIn, db: Session = Depends(get_db), user: User = Depends(
             yield _sse({"type": "ctas_qa_done", "content": {"answer": _offline_answer(question, hits), "mode": "retrieval",
                                                              "reason": state.get("error") or "智能体未返回有效回答"}})
 
-    return StreamingResponse(gen(), media_type="text/event-stream",
+    # 不调智能体时（拒答 / 纯检索）不占用并发名额
+    stream = _stream(gen, state, cfg.get("dept_id")) if use_agent and not refused else gen()
+    return StreamingResponse(stream, media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 

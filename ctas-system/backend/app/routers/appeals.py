@@ -272,9 +272,7 @@ def appeal_timeline(aid: int, db: Session = Depends(get_db), user: User = Depend
     a = db.get(Appeal, aid)
     if not a:
         raise HTTPException(404, "申诉复查事项不存在")
-    logs = (db.query(AuditLog)
-            .filter(AuditLog.resource_type == "appeal", AuditLog.resource_id == str(aid))
-            .order_by(AuditLog.id.asc()).all())
+    logs = tenancy.trial_logs(db, "appeal", aid).all()
     items = []
     for lg in logs:
         d = lg.detail if isinstance(lg.detail, dict) else {}
@@ -504,10 +502,10 @@ def appeal_decision_view(aid: int, db: Session = Depends(get_db), user: User = D
         raise HTTPException(404, "申诉复查事项不存在")
     if not a.decision_doc_id:
         raise HTTPException(404, "尚未生成复查决定书")
-    d = db.get(Document, a.decision_doc_id)
+    d = tenancy.linked_document(db, a.decision_doc_id)
     if not d:
         raise HTTPException(404, "复查决定书已不存在")
-    c = db.get(Case, a.case_id)
+    c = db.get(Case, a.case_id) if a.case_id else None
     return {"id": d.id, "title": d.title, "content": d.content or "",
             "case_code": c.code if c else "", "status": d.status}
 
@@ -520,10 +518,10 @@ def appeal_decision_export(aid: int, db: Session = Depends(get_db), user: User =
         raise HTTPException(404, "申诉复查事项不存在")
     if not a.decision_doc_id:
         raise HTTPException(404, "尚未生成复查决定书")
-    d = db.get(Document, a.decision_doc_id)
+    d = tenancy.linked_document(db, a.decision_doc_id)
     if not d:
         raise HTTPException(404, "复查决定书已不存在")
-    c = db.get(Case, a.case_id)
+    c = db.get(Case, a.case_id) if a.case_id else None
     fname = f"{a.code}_复查决定书.txt"
     return Response(
         content=(d.content or "").encode("utf-8"),

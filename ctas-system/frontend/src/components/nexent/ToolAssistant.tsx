@@ -8,8 +8,9 @@ import {
   NexentConversation, Subject, listConversations, useNexentAgents, useNexentStatus,
 } from '../../api/nexent'
 
-/** 工具页的对话式操作：文书助手（文书起草 / 文书校验）、数据分析助手（资金流水 / 数据碰撞）。 */
-export type AssistScene = 'doc_assist' | 'data_assist'
+/** 工具页的对话式操作：材料识别助手、录音转写助手、文书助手（文书起草 / 文书校验）、数据分析助手（资金流水 / 数据碰撞）。 */
+export type AssistScene = 'doc_assist' | 'data_assist' | 'ocr_assist' | 'asr_assist'
+export interface PageContext { label: string; text: string }
 
 const META: Record<AssistScene, { title: string; agent: string; hint: string }> = {
   doc_assist: {
@@ -19,6 +20,14 @@ const META: Record<AssistScene, { title: string; agent: string; hint: string }> 
   data_assist: {
     title: '数据分析助手', agent: 'ctas_data_assistant',
     hint: '用对话分析本部门的数据：筛查资金流水（对手方、摘要、金额、方向），在数据集之间试算碰撞、查看命中。结果只是线索提示，以页面数据为准。',
+  },
+  ocr_assist: {
+    title: '材料识别助手', agent: 'ctas_ocr_assistant',
+    hint: '用对话处理识别结果：整理成规范文本、提取人员 / 时间 / 金额等要素、归纳要点、标出可疑的识别错误。先在左侧识别，提问时会附带当前识别结果；内容须与原件核对。',
+  },
+  asr_assist: {
+    title: '录音转写助手', agent: 'ctas_asr_assistant',
+    hint: '用对话处理本部门的录音转写稿：整理纪要和要点、梳理时间线、找前后矛盾与待核实点。转写为机器识别，正式笔录须按规范制作并由当事人核对。',
   },
 }
 
@@ -60,8 +69,9 @@ function ConvSelect({ a }: { a: ReturnType<typeof useAssistant> }) {
   )
 }
 
-function AssistBody({ scene, subject, prompts, a }: {
+function AssistBody({ scene, subject, prompts, a, pageContext }: {
   scene: AssistScene; subject: Subject | null; prompts: string[]; a: ReturnType<typeof useAssistant>
+  pageContext?: PageContext | null
 }) {
   const navigate = useNavigate()
   const { user } = useAuth()
@@ -92,6 +102,7 @@ function AssistBody({ scene, subject, prompts, a }: {
             subject={subject}
             contextDefault={a.status?.attach_context_default ?? true}
             quickPrompts={prompts}
+            pageContext={pageContext}
           />
         )}
       </div>
@@ -105,8 +116,8 @@ const DOCK_KEY = (scene: AssistScene) => `ctas.assist.${scene}.open`
  * 工具页布局：左侧页面内容，右侧常驻助手（默认展开，可收起为右侧标签，状态按场景记住）。
  * 窄屏时助手浮在内容上方，不挤压页面。
  */
-export function AssistantDock({ scene, prompts = [], children }: {
-  scene: AssistScene; prompts?: string[]; children: React.ReactNode
+export function AssistantDock({ scene, prompts = [], children, pageContext = null }: {
+  scene: AssistScene; prompts?: string[]; children: React.ReactNode; pageContext?: PageContext | null
 }) {
   const { can } = useAuth()
   const [open, setOpen] = useState<boolean>(() => {
@@ -131,7 +142,7 @@ export function AssistantDock({ scene, prompts = [], children }: {
               <Tooltip title="收起助手"><Button size="small" type="text" icon={<MenuFoldOutlined rotate={180} />} onClick={() => setOpen(false)} /></Tooltip>
             </span>
           </div>
-          <AssistBody scene={scene} subject={null} prompts={prompts} a={a} />
+          <AssistBody scene={scene} subject={null} prompts={prompts} a={a} pageContext={pageContext} />
         </aside>
       ) : (
         <button className="cx-assist-tab" onClick={() => setOpen(true)} title={`展开${meta.title}`}>

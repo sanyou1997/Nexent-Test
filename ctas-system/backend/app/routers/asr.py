@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api/asr", tags=["ASR"])
 
 
 @router.post("")
-async def asr(
+def asr(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
@@ -28,7 +28,7 @@ async def asr(
     if recognizer.effective()["asr"]["provider"] == "builtin" and not recognizer.builtin_available()["asr"]:
         raise HTTPException(501, "语音识别引擎未安装，请在「系统管理 → 识别服务」使用 Nexent 的转写服务")
 
-    data = await file.read()
+    data = file.file.read()
     if not data:
         raise HTTPException(400, "上传文件为空")
     if len(data) > 25 * 1024 * 1024:

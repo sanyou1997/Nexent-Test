@@ -9,7 +9,8 @@
 1. 建租户（Nexent 标准 create_tenant：默认用户组等），建该租户的管理员账号（Supabase 管理接口直接建、免邮件确认，
    密码随机生成且不输出——这是服务账号，平台用 API Key 调用，不需要有人登录 Nexent 界面），加入默认用户组，
    初始化工具与技能目录（与 Nexent 注册流程相同）；
-2. 把平台账号所在租户的对话 / 向量 / 视觉模型配置复制到新租户（LLM_ID、EMBEDDING_ID、VLM_ID 对应的模型记录）。
+2. 让部门租户的对话 / 视觉模型与平台账号所在租户一致（LLM_ID、VLM_ID：换了模型、改了地址或参数，重跑部署即同步）；
+   向量模型首次复制，之后只同步连接参数——换成另一个向量模型须重建知识库，不自动切换，只提示。
 随后由 deploy.sh 用已有脚本对该账号做：API Key、关闭记忆、法规知识库同步、MCP（部门级令牌）、场景智能体。
 标准输出只打印一行 JSON（不含任何密钥）。
 """
@@ -27,6 +28,8 @@ from database.db_models import ModelRecord, TenantConfig, UserTenant
 
 MODEL_KEYS = ("LLM_ID", "EMBEDDING_ID", "VLM_ID")
 SKIP_COLS = {"model_id", "tenant_id", "created_by", "updated_by", "create_time", "update_time"}
+# 同步已有模型记录时不覆盖的列：标识本身、运行状态与用量
+KEEP_COLS = SKIP_COLS | {"model_repo", "model_name", "model_type", "used_token", "connect_status", "monitoring_id", "delete_flag"}
 
 
 def log(msg: str) -> None:
@@ -72,23 +75,50 @@ async def _create_account(email: str, name: str) -> tuple[str, str]:
     return uid, tid
 
 
+def sync_model(src_model_id: int, dst_tid: str, uid: str, create: bool = True) -> int | None:
+    """让目标租户有一份与源模型一致的记录（同类型、同名视为同一模型，只更新连接与参数），返回目标租户的 model_id。"""
+    with get_db_session() as db:
+        m = db.get(ModelRecord, int(src_model_id))
+        if m is None or m.delete_flag != "N":
+            return None
+        cols = [c.name for c in ModelRecord.__table__.columns]
+        old = db.scalars(select(ModelRecord).where(
+            ModelRecord.tenant_id == dst_tid, ModelRecord.delete_flag == "N", ModelRecord.model_type == m.model_type,
+            ModelRecord.model_name == m.model_name, ModelRecord.model_repo == m.model_repo)
+            .order_by(ModelRecord.model_id)).first()
+        if old is not None:
+            for c in cols:
+                if c not in KEEP_COLS and getattr(old, c) != getattr(m, c):
+                    setattr(old, c, getattr(m, c))
+            old.updated_by = uid
+            db.flush()
+            return old.model_id
+        if not create:
+            return None
+        new = ModelRecord(**{c: getattr(m, c) for c in cols if c not in SKIP_COLS},
+                          tenant_id=dst_tid, created_by=uid, updated_by=uid)
+        db.add(new)
+        db.flush()
+        return new.model_id
+
+
 def _copy_models(src_tid: str, dst_tid: str, uid: str) -> list[str]:
     from management.services.configuration.tenant.settings import tenant_config_manager
     have = tenant_config_manager.load_config(dst_tid) or {}
     src = tenant_config_manager.load_config(src_tid) or {}
     copied = []
     for key in MODEL_KEYS:
-        if have.get(key) or not src.get(key):
+        if not src.get(key):
             continue
-        with get_db_session() as db:
-            m = db.get(ModelRecord, int(src[key]))
-            if m is None or m.delete_flag != "N":
-                continue
-            data = {c.name: getattr(m, c.name) for c in ModelRecord.__table__.columns if c.name not in SKIP_COLS}
-            new = ModelRecord(**data, tenant_id=dst_tid, created_by=uid, updated_by=uid)
-            db.add(new)
-            db.flush()
-            new_id = new.model_id
+        if key == "EMBEDDING_ID" and have.get(key):
+            if sync_model(int(src[key]), dst_tid, uid, create=False) != int(have[key]):
+                log("[注意] 平台租户的向量模型已更换，部门租户未自动切换（已有知识库绑定原向量模型，须重建后再换）")
+            continue
+        new_id = sync_model(int(src[key]), dst_tid, uid)
+        if new_id is None or str(new_id) == str(have.get(key) or ""):
+            continue
+        if have.get(key):
+            tenant_config_manager.delete_single_config(tenant_id=dst_tid, key=key)
         tenant_config_manager.set_single_config(user_id=None, tenant_id=dst_tid, key=key, value=str(new_id))
         copied.append(key)
     return copied
@@ -98,7 +128,7 @@ async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--email", required=True, help="部门服务账号邮箱")
     ap.add_argument("--name", required=True, help="租户名（如 CTAS-第一监督检查室）")
-    ap.add_argument("--source-email", required=True, help="平台 Nexent 账号邮箱：从其租户复制模型配置")
+    ap.add_argument("--source-email", required=True, help="平台 Nexent 账号邮箱：模型配置与其租户保持一致")
     a = ap.parse_args()
 
     _, src_tid = _user_by_email(a.source_email)

@@ -4,6 +4,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from fastapi.responses import Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from openpyxl import Workbook
 
@@ -13,6 +14,7 @@ from app.deps import get_current_user, require_roles
 from app.models import User, Regulation, RegulationArticle
 from app.rag import ingest as rag_ingest
 from app.rag.ingest import parse_corpus
+from app.rag.status import STATUSES
 from app.llm import embeddings
 
 router = APIRouter(prefix="/api/regulations", tags=["regulations"])
@@ -126,6 +128,27 @@ def list_articles(regulation_id: int | None = None, q: str = "", page: int = 1,
 # ---------------------------------------------------------------------------
 # 离线零依赖建库：直接粘贴语料（txt/md 格式），不依赖 PDF/MinerU
 # ---------------------------------------------------------------------------
+class StatusIn(BaseModel):
+    status: str
+
+
+@router.put("/{rid}/status")
+def set_status(rid: int, data: StatusIn, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+    """调整效力状态：现行有效、业务指引、待核对、参考资料进入法规问答与 Nexent 知识库（后三种带标注），其余只在法规库可查。"""
+    r = db.get(Regulation, rid)
+    if not r:
+        raise HTTPException(404, "法规不存在")
+    if data.status not in STATUSES:
+        raise HTTPException(400, f"状态只能是：{'、'.join(STATUSES)}")
+    before, r.status = r.status, data.status
+    db.commit()
+    from app.rag import retrieve
+    retrieve.invalidate_corpus()
+    audit.write_log(db, user.id, user.username, action="regulation_status", resource_type="regulation",
+                    resource_id=rid, detail={"title": r.title[:80], "from": before, "to": r.status})
+    return {"id": r.id, "status": r.status}
+
+
 @router.post("/create")
 def create_from_text(payload: dict, db: Session = Depends(get_db),
                      user: User = Depends(require_roles("admin"))):
@@ -177,7 +200,7 @@ def create_from_text(payload: dict, db: Session = Depends(get_db),
 # 文件上传入库（PDF/扫描件经 MinerU；txt/md 直接解析）
 # ---------------------------------------------------------------------------
 @router.post("/ingest")
-async def ingest_file(file: UploadFile = File(...), official: bool = Form(False),
+def ingest_file(file: UploadFile = File(...), official: bool = Form(False),
                       category: str = Form("其他"),
                       source: str = Form(""), db: Session = Depends(get_db),
                       user: User = Depends(require_roles("admin"))):
@@ -187,7 +210,7 @@ async def ingest_file(file: UploadFile = File(...), official: bool = Form(False)
     """
     if category not in CATEGORIES:
         category = "其他"
-    data = await file.read()
+    data = file.file.read()
     name = (file.filename or "").lower()
     try:
         if name.endswith(".pdf"):

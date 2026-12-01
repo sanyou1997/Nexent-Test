@@ -72,15 +72,15 @@ with TestClient(app) as c:
 
     A = login("admin")              # 平台管理员：系统管理、平台共享内容
     U = login("scdc")               # 演示部门（审查调查室）：各工具的部门数据
-    H = U
-    _tl = c.get("/api/trials?per_page=50", headers=U).json()
+    H = login("shenli")             # 案件审理室：审理辅助
+    _tl = c.get("/api/trials?per_page=50", headers=H).json()
     TID = next((t["id"] for t in (_tl.get("items") or []) if t.get("status") in ("已报告", "审理中", "已定稿")),
                ((_tl.get("items") or [{}])[0]).get("id") or 0)
 
     # ================= 工作台 =================
     def f_wb():
         out = []
-        for name, h in (("平台管理员", A), ("审查调查室", U)):
+        for name, h in (("平台管理员", A), ("审查调查室", U), ("案件审理室", H)):
             d = c.get("/api/workbench", headers=h).json()
             tools = d.get("tools") or []
             out.append(f"{name}：工具 {len(tools)} 个 / 本部门数据 {sum(t.get('total', 0) for t in tools)} 条 / 审理待办 {d['totals']['pending']}")
@@ -88,7 +88,7 @@ with TestClient(app) as c:
     run("工作台", "本部门工具数据 + 审理待办", f_wb)
 
     def f_retired():
-        paths = ("/api/petitions", "/api/clue", "/api/cases", "/api/conduct", "/api/inspections", "/api/integrity/list",
+        paths = ("/api/archives", "/api/petitions", "/api/clue", "/api/cases", "/api/conduct", "/api/inspections", "/api/integrity/list",
                  "/api/stats", "/api/data-intake/overview", "/api/alerts/hub", "/api/alerts/scan")
         codes = {p: (c.post(p, headers=A) if p.endswith("scan") else c.get(p, headers=A)).status_code for p in paths}
         bad = {k: v for k, v in codes.items() if v not in (404, 405)}
@@ -96,7 +96,7 @@ with TestClient(app) as c:
     run("工作台", "业务办理模块已下线", f_retired)
 
     def f_ctx():
-        r = c.get(f"/api/nexent/context/trial/{TID}", headers=U)
+        r = c.get(f"/api/nexent/context/trial/{TID}", headers=H)
         n = r.json().get("chars") if ok(r) else 0
         return grade(ok(r) and (n or 0) > 100), f"审理事项上下文 {n if ok(r) else r.status_code} 字"
     run("审理台账", "AI 协审上下文", f_ctx)
@@ -241,13 +241,11 @@ with TestClient(app) as c:
             f"转写 {d.get('status')}（{len(d.get('text') or '')} 字）；纪要 {status}（{len(body)} 字符）"
     run("谈话录音", "转写任务 + 会议纪要", f_minutes, ai=True)
 
-    def f_archive():
-        r = up(c, "/api/archives/ingest", "09_档案数字化/归档文书_扫描件_3页.pdf", U,
-               data={"title": "检查-归档扫描件", "source": "功能检查", "category": "文书档案", "secret_level": "内部", "retention": "30年"})
-        n = len(r.json().get("ocr_text", "")) if ok(r) else 0
-        lst = c.get("/api/archives", headers=U)
-        return grade(ok(r) and n > 50 and ok(lst), ok(r)), f"入库 {r.status_code}（{r.json().get('archive_no') if ok(r) else r.text[:60]}，OCR {n} 字）；列表 {lst.status_code}"
-    run("档案数字化", "扫描件 OCR 入库", f_archive)
+    def f_scan_pdf():
+        r = up(c, "/api/ocr", "09_扫描件/归档文书_扫描件_3页.pdf", U)
+        n = len(r.json().get("text", "")) if ok(r) else 0
+        return grade(ok(r) and n > 50, ok(r)), f"识别 {r.status_code}（{r.json().get('engine', '') if ok(r) else r.text[:80]}，{n} 字）"
+    run("材料识别", "多页扫描 PDF", f_scan_pdf)
 
     def f_tpl():
         r = up(c, "/api/documents/templates/upload", "04_文书模板/初步核实情况报告_模板.docx", U, data={"name": "检查-初核报告模板", "doc_type": "初核报告"})

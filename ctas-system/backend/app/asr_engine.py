@@ -56,7 +56,8 @@ def transcribe_audio(data: bytes, *, filename: str | None = None,
                                                 timeout=timeout or _TIMEOUT, cfg=cfg)
         except Exception as e:
             if not (cfg["asr"]["fallback_builtin"] and recognizer.builtin_available()["asr"]):
-                raise ASREngineError(f"语音识别服务不可用（{recognizer.asr_label(cfg)}）：{e}")
+                p = cfg["asr"]["provider"]
+                raise ASREngineError(recognizer.explain_error(e, recognizer._name("asr", p), cfg["asr"]["urls"].get(p, "")))
     ext = os.path.splitext(filename or "audio.webm")[1] or ".webm"
     fd, tmppath = tempfile.mkstemp(suffix=ext)
     try:

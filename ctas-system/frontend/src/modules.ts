@@ -23,7 +23,6 @@ export const MODULE_STATUS: Record<string, ModStatus> = {
   '/verify': { label: '打磨中', color: 'blue' },
   '/assistant': { label: '打磨中', color: 'blue' },
   '/education': { label: '打磨中', color: 'blue' },
-  '/archives': { label: '打磨中', color: 'blue' },
   '/data-intake': { label: '已完成', color: 'green' },
   '/petitions': { label: '打磨中', color: 'blue' },
   '/cases': { label: '打磨中', color: 'blue' },

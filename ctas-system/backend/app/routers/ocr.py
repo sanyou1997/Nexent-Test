@@ -181,8 +181,18 @@ def ocr_image_bytes(data: bytes, preprocess: bool = True, correct: bool = True) 
     return "\n".join(b["text"] for b in ocr_image_structured(data, preprocess, correct))
 
 
+def _fix_punct(text: str) -> str:
+    import re
+    text = re.sub(r"(?<=[\u4e00-\u9fff）」》])[°˚](?=[\u4e00-\u9fff\s]|$)", "。", text)
+    if "‘" not in text:          # 有成对的中文单引号时不动
+        text = re.sub(r"(?<=[\u4e00-\u9fff）」》])['’](?=[\u4e00-\u9fff])", "，", text)
+    return text
+
+
 def _apply_corrections(items: list[dict], corrections: dict) -> list[dict]:
     if corrections:
+        for it in items:
+            it["text"] = _fix_punct(it["text"])
         for it in items:
             for wrong, right in corrections.items():
                 if wrong and wrong in it["text"]:
@@ -192,7 +202,11 @@ def _apply_corrections(items: list[dict], corrections: dict) -> list[dict]:
 
 
 def ocr_image_structured(data: bytes, preprocess: bool = True, correct: bool = True):
-    """返回结构化结果：[{box:[[x,y]*4], text, score}, ...]，坐标落在原图空间。
+    return ocr_image_detail(data, preprocess, correct)[0]
+
+
+def ocr_image_detail(data: bytes, preprocess: bool = True, correct: bool = True) -> tuple[list[dict], str, str]:
+    """返回 (结构化结果, 实际引擎, 说明)。结构化结果：[{box:[[x,y]*4], text, score}, ...]，坐标落在原图空间。
 
     - 识别服务按「系统管理 → 识别服务」配置：Nexent 的 Umi-OCR / PaddleOCR，或本机内置 RapidOCR；
       外部服务不可用且允许回退时，自动改用本机内置引擎；
@@ -203,28 +217,35 @@ def ocr_image_structured(data: bytes, preprocess: bool = True, correct: bool = T
     cfg = recognizer.effective()
     if cfg["ocr"]["provider"] != "builtin":
         try:
-            return _apply_corrections(recognizer.remote_ocr_image(data, cfg), corrections)
+            items, engine, note = recognizer.recognize_image(data, cfg)
+            return _apply_corrections(items, corrections), engine, note
         except Exception as e:
             if not (cfg["ocr"]["fallback_builtin"] and recognizer.builtin_available()["ocr"]):
-                raise RuntimeError(f"文字识别服务不可用（{recognizer.ocr_label(cfg)}）：{e}")
+                raise RuntimeError(str(e))
             log.warning("remote OCR failed, falling back to builtin: %s", e)
     if not preprocess:
         result = _run_ocr(data)
-        return _finalize(result, None, corrections)
+        return _finalize(result, None, corrections), _ENGINE_LABEL_BASE, ""
 
     img = _decode(data)
     if img is None:
         # 解码失败兜底：按原链路直识别（无纠错坐标问题）
         result = _run_ocr(data)
-        return _finalize(result, None, corrections)
+        return _finalize(result, None, corrections), _ENGINE_LABEL_BASE, ""
 
     proc, m_inv = _preprocess(img, denoise=True, binarize=True, deskew=True)
     result, _ = _get_engine()(_to_bgr(proc))
-    return _finalize(result, m_inv, corrections)
+    return _finalize(result, m_inv, corrections), _ENGINE_LABEL, ""
+
+
+@router.get("/health")
+def ocr_health(user=Depends(get_current_user)):
+    """材料识别页的服务状态提示：当前文字识别服务能否连上。"""
+    return recognizer.service_health("ocr")
 
 
 @router.post("")
-async def ocr(
+def ocr(
     file: UploadFile = File(...),
     preprocess: bool = Query(True, description="手写增强预处理（去噪/二值化/纠偏），默认开"),
     correct: bool = Query(True, description="纪检纠错词典后处理，默认开"),
@@ -234,7 +255,7 @@ async def ocr(
     if recognizer.effective()["ocr"]["provider"] == "builtin" and not recognizer.builtin_available()["ocr"]:
         raise HTTPException(501, "OCR 引擎未安装（pip install rapidocr-onnxruntime），或在「系统管理 → 识别服务」改用 Nexent 识别服务")
 
-    data = await file.read()
+    data = file.file.read()
     if not data:
         raise HTTPException(400, "上传文件为空")
     name = (file.filename or "").lower()
@@ -270,7 +291,7 @@ async def ocr(
     if len(data) > 15 * 1024 * 1024:
         raise HTTPException(413, "图片超过 15MB 限制")
     try:
-        boxes = ocr_image_structured(data, preprocess=preprocess, correct=correct)
+        boxes, engine, note = ocr_image_detail(data, preprocess=preprocess, correct=correct)
     except Exception as e:
         raise HTTPException(422, f"图片解析失败：{e}")
 
@@ -290,6 +311,5 @@ async def ocr(
 
     return {"mode": "ocr", "source": "image", "text": text, "pages": [page],
             "boxes": boxes, "line_count": len(lines),
-            "engine": (recognizer.ocr_label() if recognizer.effective()["ocr"]["provider"] != "builtin"
-                       else (_ENGINE_LABEL if preprocess else _ENGINE_LABEL_BASE)),
+            "engine": engine, "note": note,
             "latency_ms": int((time.time() - t0) * 1000)}

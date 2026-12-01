@@ -15,7 +15,7 @@ interface Props {
 const REVISED_BEGIN = '<<<修改稿>>>'
 const REVISED_END = '<<<结束>>>'
 
-/** 审理文书库 · 用 Nexent 智能体校对 / 润色：流式显示过程，完成后另存为新版本（待采用），不覆盖当前正文。 */
+/** 文书库 · 用 Nexent 智能体校对 / 润色：流式显示过程，完成后另存为新版本（待采用），不覆盖当前正文。 */
 export default function DocReviewModal({ open, doc, onClose, onSaved }: Props) {
   const { status, ready } = useNexentStatus()
   const { agents, defaultAgent } = useNexentAgents(ready)
@@ -70,7 +70,8 @@ export default function DocReviewModal({ open, doc, onClose, onSaved }: Props) {
           }
         }, ac.signal)
     } catch (err: any) {
-      if (err?.name !== 'AbortError') setError(err?.message || '请求失败')
+      if (err?.name === 'StreamDropped') setError('网络中断。智能体仍在后台处理，完成后会存为新版本，请稍后重新打开该文书查看版本历史')
+      else if (err?.name !== 'AbortError') setError(err?.message || '请求失败')
     } finally {
       setRunning(false); abortRef.current = null
     }

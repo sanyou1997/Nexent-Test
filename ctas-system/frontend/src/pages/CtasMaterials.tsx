@@ -8,6 +8,7 @@ import {
   CheckCircleOutlined, CloseCircleOutlined, SearchOutlined, ReloadOutlined,
 } from '@ant-design/icons'
 import { api, errMsg } from '../api/client'
+import { useAuth } from '../auth'
 import PageHeader from '../components/PageHeader'
 import type { UploadFile } from 'antd'
 
@@ -20,6 +21,8 @@ const STATUS_TAG: Record<string, string> = {
 /** CTAS 送审材料汇聚中心：按移送审理标准清单登记 → 上传/OCR 落库 → 完整度检查。
  *  现实锚点：案主（审查调查组）直接提供全过程材料，材料齐不齐必须可见、可评估。 */
 export default function CtasMaterials() {
+  const { user } = useAuth()
+  const ro = !!user?.trial_readonly   // 委领导、平台管理员：只读查看
   const [trials, setTrials] = useState<any[]>([])
   const [trialId, setTrialId] = useState<number | undefined>()
   const [rows, setRows] = useState<any[]>([])
@@ -98,7 +101,7 @@ export default function CtasMaterials() {
     const fd = new FormData()
     fd.append('file', file)
     message.loading({ content: `OCR 识别中：${file.name}`, key: 'ocr', duration: 0 })
-    api.post(`/trial-materials/${mid}/ocr`, fd, { timeout: 300000 })
+    api.post(`/trial-materials/${mid}/ocr`, fd, { timeout: 900000 })
       .then(({ data }: any) => {
         message.success({ content: `识别完成（${data.ocr_chars} 字）`, key: 'ocr' })
         setOcrPreview(data)
@@ -138,6 +141,13 @@ export default function CtasMaterials() {
     },
   ]
 
+  const viewText = (r: any) => api.get(`/trial-data/materials/${r.id}/text`)
+    .then(({ data }: any) => setOcrPreview({ ...r, text_preview: data.text })).catch((e: any) => message.error(errMsg(e)))
+  const shownColumns = ro ? [...columns.slice(0, -1), {
+    title: '操作', key: 'op', width: 110, fixed: 'right' as const,
+    render: (_: any, r: any) => <Button size="small" disabled={!r.ocr_chars} onClick={() => viewText(r)}>识别文本</Button>,
+  }] : columns
+
   const levelColor = completeness?.level === '完整' ? 'green' : completeness?.level === '部分缺失' ? 'orange' : 'red'
 
   return (
@@ -163,7 +173,8 @@ export default function CtasMaterials() {
           <Button type="primary" icon={<SearchOutlined />} loading={checking} onClick={runCheck} disabled={!trialId}>
             完整度检查
           </Button>
-          <Button icon={<PlusOutlined />} onClick={openCreate} disabled={!trialId}>登记材料</Button>
+          {!ro && <Button icon={<PlusOutlined />} onClick={openCreate} disabled={!trialId}>登记材料</Button>}
+          {ro && <Tag color="gold">只读查看</Tag>}
           <Button icon={<ReloadOutlined />} onClick={load} disabled={!trialId}>刷新</Button>
         </Space>
       </Card>
@@ -180,7 +191,7 @@ export default function CtasMaterials() {
               <Table
                 rowKey="id" size="small" loading={loading}
                 dataSource={fCategory ? rows.filter((r) => r.category === fCategory) : rows}
-                columns={columns} scroll={{ x: 1100 }} pagination={false}
+                columns={shownColumns} scroll={{ x: 1100 }} pagination={false}
               />
               {!rows.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未登记材料" style={{ marginTop: 12 }} />}
             </Card>

@@ -63,12 +63,14 @@ export interface ChatRequest {
   attachments?: any[]
   /** 与 attachments 一一对应的部门签名：附件只能在上传部门的会话里引用 */
   attachment_sigs?: string[]
+  /** 页面当前内容（如识别结果），用户勾选后附带 */
+  context_text?: string
 }
 
 /** 发起会话所在的业务对象（首轮可附带其上下文）：审理事项 / 文书 / 资金流水。 */
-export type SubjectKind = 'trial' | 'document' | 'bank'
+export type SubjectKind = 'trial' | 'document' | 'bank' | 'transcript'
 export interface Subject { kind: SubjectKind; id: number; title?: string }
-export const SUBJECT_LABEL: Record<SubjectKind, string> = { trial: '本案', document: '本文书', bank: '本流水' }
+export const SUBJECT_LABEL: Record<SubjectKind, string> = { trial: '本案', document: '本文书', bank: '本流水', transcript: '本转写稿' }
 
 /* ---------- 状态 / 智能体列表：模块级缓存，多处组件共用一次请求 ---------- */
 
@@ -152,7 +154,10 @@ export async function listConversations(target?: number | Subject | null): Promi
 
 export async function getConversation(cid: number) {
   const { data } = await api.get(`/nexent/conversations/${cid}`)
-  return data as { conversation: NexentConversation; messages: { role: string; content: string; with_context?: boolean }[] }
+  return data as {
+    conversation: NexentConversation; running?: boolean
+    messages: { role: string; content: string; with_context?: boolean }[]
+  }
 }
 
 export async function hideConversation(cid: number) {
@@ -193,20 +198,31 @@ export function streamChat(body: ChatRequest, onEvent: (e: ChatEvent) => void, s
   return streamSSE('/api/nexent/chat', body, onEvent, signal)
 }
 
-/** 审理文书库：调用智能体校对 / 润色，结果另存为新版本（事件 ctas_document_version）。 */
+/** 文书库：调用智能体校对 / 润色，结果另存为新版本（事件 ctas_document_version）。 */
 export function reviewDocument(did: number, body: { agent_name: string; agent_display_name?: string; mode: 'proofread' | 'polish'; instruction?: string },
   onEvent: (e: ChatEvent) => void, signal?: AbortSignal) {
   return streamSSE(`/api/nexent/documents/${did}/review`, body, onEvent, signal)
 }
 
+/** 浏览器与平台之间的连接断了（网络波动、服务重启）。智能体在平台后台继续作答，可按会话号取回结果。 */
+export class StreamDropped extends Error {
+  constructor() { super('与平台的连接中断（网络波动或服务重启）'); this.name = 'StreamDropped' }
+}
+
 export async function streamSSE(url: string, body: any, onEvent: (e: ChatEvent) => void, signal?: AbortSignal) {
   const token = localStorage.getItem('token')
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify(body),
-    signal,
-  })
+  let res: Response
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+      signal,
+    })
+  } catch (e: any) {
+    if (e?.name === 'AbortError') throw e
+    throw new StreamDropped()      // 浏览器原文是 Failed to fetch / network error
+  }
   if (res.status === 401) {
     localStorage.removeItem('token'); localStorage.removeItem('user')
     window.location.href = '/login'
@@ -220,8 +236,15 @@ export async function streamSSE(url: string, body: any, onEvent: (e: ChatEvent) 
   const reader = res.body.getReader()
   const dec = new TextDecoder()
   let buf = ''
+  let finished = false             // 平台的流总以 ctas_done / ctas_qa_done 收尾；没收到就结束说明中途断开
   for (;;) {
-    const { done, value } = await reader.read()
+    let chunk: ReadableStreamReadResult<Uint8Array>
+    try { chunk = await reader.read() } catch (e: any) {
+      if (e?.name === 'AbortError' || signal?.aborted) throw e
+      if (finished) return
+      throw new StreamDropped()
+    }
+    const { done, value } = chunk
     if (done) break
     buf += dec.decode(value, { stream: true }).replace(/\r\n/g, '\n')
     let i: number
@@ -230,7 +253,12 @@ export async function streamSSE(url: string, body: any, onEvent: (e: ChatEvent) 
       buf = buf.slice(i + 2)
       const data = raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trimStart()).join('\n')
       if (!data) continue
-      try { onEvent(JSON.parse(data)) } catch { /* 非 JSON 行忽略 */ }
+      let ev: ChatEvent | null = null
+      try { ev = JSON.parse(data) } catch { /* 非 JSON 行忽略 */ }
+      if (!ev) continue
+      if (ev.type === 'ctas_done' || ev.type === 'ctas_qa_done' || ev.type === 'error') finished = true
+      onEvent(ev)
     }
   }
+  if (!finished) throw new StreamDropped()
 }

@@ -11,8 +11,8 @@ interface Row {
   dept_id: number | null; dept_name: string; is_active: boolean; created_at: string
 }
 
-// 平台管理员只能在系统管理部门、业务人员只能在业务部门（后端校验）
-const roleOptions = [{ value: 'staff', label: ROLE_NAMES.staff }, { value: 'admin', label: ROLE_NAMES.admin }]
+// 平台管理员、委领导只能在系统管理部门，业务人员只能在业务部门（后端校验）
+const roleOptions = ['staff', 'leader', 'admin'].map((r) => ({ value: r, label: ROLE_NAMES[r] }))
 
 export default function Users() {
   const nav = useNavigate()
@@ -73,7 +73,7 @@ export default function Users() {
       <PageHeader
         icon={<TeamOutlined />}
         title="用户管理"
-        subtitle="账号归属部门：部门决定可见的功能模块与业务数据范围；角色（岗位）决定模块内可办理的操作。"
+        subtitle="账号归属部门：部门决定可见的功能模块与业务数据范围。委领导账号建在系统管理部门，只读查看审理数据，没有系统管理权限。"
         extra={<Space>
           <Button icon={<ClusterOutlined />} onClick={() => nav('/departments')}>部门与权限</Button>
           <Button type="primary" icon={<UserAddOutlined />} onClick={() => {
@@ -93,7 +93,7 @@ export default function Users() {
             { title: '用户名', dataIndex: 'username' },
             { title: '姓名', dataIndex: 'real_name' },
             { title: '所属部门', dataIndex: 'dept_name', render: (n: string) => n ? <Tag>{n}</Tag> : <Tag color="red">未分配</Tag> },
-            { title: '角色', dataIndex: 'role', render: (r: string) => <Tag color="blue">{ROLE_NAMES[r] || r}</Tag> },
+            { title: '角色', dataIndex: 'role', render: (r: string) => <Tag color={r === 'admin' ? 'purple' : r === 'leader' ? 'gold' : 'blue'}>{ROLE_NAMES[r] || r}</Tag> },
             { title: '状态', dataIndex: 'is_active',
               render: (a: boolean) => <Tag color={a ? 'green' : 'red'}>{a ? '启用' : '停用'}</Tag> },
             { title: '创建日期', dataIndex: 'created_at', width: 110 },

@@ -19,8 +19,8 @@ from app import seed, migrate, demo_data, tenancy
 # 工具化平台：只保留工具类模块 + 审理辅助系统（原 CTAS）；信访 / 线索 / 案件 / 党风 / 巡察 / 预警督办 /
 # 廉政档案等业务办理模块已下线（数据表保留，不再有接口）。
 from app.routers import (auth, users, regulations, qa, documents, auditlog, ocr, asr, transcripts, bank, verify,
-                         trials, supervise, alerts, archives, datasets, appeals, system, historical_reports,
-                         nexent, recognition, workbench, trial_materials, departments)
+                         trials, supervise, alerts, datasets, appeals, system, historical_reports,
+                         nexent, recognition, workbench, trial_materials, trial_admin, departments)
 
 install_tenancy()  # 部门隔离：ORM 统一过滤 + 新建记录自动归属
 
@@ -35,7 +35,7 @@ async def lifespan(app: FastAPI):
     migrate.dedup_partial_regulations(engine)  # 残本法规去重（网页提炼丢条事故善后）
     db = SessionLocal()
     try:
-        t = tenancy.bootstrap(db)  # 四个部门 + 演示账号；首次升级时撤销旧部门并入审查调查室（幂等）
+        t = tenancy.bootstrap(db)  # 部门 + 演示账号；首次升级时撤销旧部门、审理数据收归案件审理室（幂等）
         if t:
             print(f"[tenancy] {t}")
         seed.run(db)               # 平台共享模板 / 规则 / 法规 / 报告语料 + 工具演示数据（归演示部门）
@@ -92,9 +92,9 @@ app.add_middleware(
 
 for r in (auth.router, users.router, regulations.router, qa.router, documents.router, auditlog.router,
           ocr.router, asr.router, transcripts.router, bank.router, verify.router, trials.router,
-          supervise.router, alerts.router, archives.router, datasets.router, appeals.router, system.router,
+          supervise.router, alerts.router, datasets.router, appeals.router, system.router,
           historical_reports.router, nexent.router, recognition.router, workbench.router,
-          trial_materials.router, departments.router):
+          trial_materials.router, trial_admin.dashboard, trial_admin.router, departments.router):
     app.include_router(r)
 
 @app.get("/api/health")

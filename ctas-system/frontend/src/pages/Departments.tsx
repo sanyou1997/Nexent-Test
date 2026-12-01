@@ -27,7 +27,8 @@ interface Dept {
 
 /** 部门之间数据完全隔离（v3）：没有数据范围配置，也没有移交授权 */
 const ISOLATION_NOTE = '部门之间数据完全隔离：每个部门只看得到本部门上传的数据，以及由它产生的识别、分析、生成结果和操作轨迹；'
-  + '法规库、平台模板与平台报告语料为平台共享内容，各部门只读。平台管理员只看到各部门的数据量，看不到数据内容。'
+  + '法规库、平台模板与平台报告语料为平台共享内容，各部门只读。平台管理员只看到各部门的数据量，看不到数据内容；'
+  + '唯一例外是审理数据：委领导与平台管理员可只读查看案件审理室的审理事项、送审材料与审理文书。'
 
 function deptBody(d: Dept, patch: Partial<Dept> = {}) {
   const x = { ...d, ...patch }
@@ -102,7 +103,7 @@ export default function Departments() {
     {
       title: '数据隔离', width: 110,
       render: (_: any, d: Dept) => d.is_system
-        ? <Tag color="purple">不含部门数据</Tag>
+        ? <Tooltip title={ISOLATION_NOTE}><Tag color="purple">审理数据只读</Tag></Tooltip>
         : <Tooltip title={ISOLATION_NOTE}><Tag color="green" icon={<LockOutlined />}>仅本部门</Tag></Tooltip>,
     },
     {
@@ -319,7 +320,7 @@ function DeptDrawer({ open, dept, depts, catalog, onClose, onSaved, onReload }: 
 
         <SectionTitle extra={<span style={{ color: '#64748b', fontWeight: 400 }}>已开通 {mods.length} 个</span>}>功能模块</SectionTitle>
         {isSystem ? (
-          <Alert type="info" showIcon message="系统管理部门只放平台管理员：可使用全部模块与系统管理，但看不到各部门的数据（自己的数据归本部门）。" style={{ marginBottom: 12 }} />
+          <Alert type="info" showIcon message="系统管理部门放平台管理员与委领导账号：管理员做系统管理，委领导没有系统管理权限；两者都只读查看审理数据，看不到其他部门的数据。" style={{ marginBottom: 12 }} />
         ) : (
           <div style={{ color: '#64748b', fontSize: 12, marginBottom: 8 }}>
             工作台对所有部门开放；系统管理仅平台管理员可用。开通哪个工具，都只能处理和查看本部门的数据。

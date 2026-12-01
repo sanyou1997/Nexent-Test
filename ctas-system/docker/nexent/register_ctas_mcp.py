@@ -21,7 +21,7 @@ from database.remote_mcp_db import check_mcp_name_exists
 from management.services.mcp.registration import add_mcp_service
 from management.services.tool.discovery import get_tool_from_remote_mcp_server
 
-DESC = "纪检监察业务平台：本部门审理事项查询（须带数据凭证 ticket），量纪说理、证据链与程序合规校验，法规引用核对，历史报告类案检索（只读）"
+DESC = "纪检监察业务平台：本部门审理事项查询（须带数据凭证 ticket），量纪说理、证据链与程序合规校验，法规引用核对，历史报告类案检索，文书、流水、碰撞与录音转写查询（只读）"
 
 
 async def main():

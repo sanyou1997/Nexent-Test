@@ -45,14 +45,14 @@ def _read_df(name: str, data: bytes):
 
 
 @router.post("/upload")
-async def upload(
+def upload(
     file: UploadFile = File(...),
     name: str = "",
     note: str = "",
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    data = await file.read()
+    data = file.file.read()
     df = _read_df(file.filename or "", data)
     if df.empty or len(df.columns) == 0:
         raise HTTPException(422, "文件无有效数据或表头")

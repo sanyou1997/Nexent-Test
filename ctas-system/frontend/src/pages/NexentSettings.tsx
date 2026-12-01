@@ -17,6 +17,9 @@ interface Settings {
   default_agent: string
   attach_context_default: boolean
   timeout: number
+  /** 浏览器打开 Nexent 工作台的地址；空 = 当前访问主机的 3000 端口 */
+  web_url?: string
+  gate?: { max_total: number; max_per_dept: number; running: number; waiting: number }
 }
 
 /** 系统管理 → Nexent 接入（仅管理员）。 */
@@ -146,6 +149,24 @@ export default function NexentSettings() {
               )}
             </div>
           )}
+          <div className="cx-card" style={{ padding: 20, marginBottom: 16 }}>
+            <div className="cx-section-title">Nexent 工作台</div>
+            <Descriptions column={1} size="small">
+              <Descriptions.Item label="访问地址">
+                <a href={cfg?.web_url || `http://${window.location.hostname}:3000`} target="_blank" rel="noreferrer">
+                  {cfg?.web_url || `http://${window.location.hostname}:3000`}
+                </a>
+              </Descriptions.Item>
+              {cfg?.gate && (
+                <Descriptions.Item label="智能体并发">
+                  运行 {cfg.gate.running} · 排队 {cfg.gate.waiting}（全平台上限 {cfg.gate.max_total || '不限'}，单部门上限 {cfg.gate.max_per_dept || '不限'}）
+                </Descriptions.Item>
+              )}
+            </Descriptions>
+            <div className="cx-muted" style={{ marginTop: 6 }}>
+              Nexent 部署在通算服务器的 3000 端口：在那里配置模型、知识库、智能体和文件解析。打不开时请在服务器上用 docker port nexent-web 确认端口是否对内网开放。
+            </div>
+          </div>
           <div className="cx-card" style={{ padding: 20 }}>
             <div className="cx-section-title">接入说明</div>
             <ul className="cx-help-list">

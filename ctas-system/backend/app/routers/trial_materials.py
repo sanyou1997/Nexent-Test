@@ -135,15 +135,16 @@ def delete_material(mid: int, db: Session = Depends(get_db),
     m = db.get(TrialMaterial, mid)
     if not m:
         raise HTTPException(404, "材料不存在")
+    info = {"trial_id": m.trial_id, "name": (m.name or "")[:80], "category": m.category}
     db.delete(m)
     db.commit()
     audit.write_log(db, user.id, user.username, action="trial_material_delete",
-                    resource_type="trial_material", resource_id=mid, detail={})
+                    resource_type="trial_material", resource_id=mid, detail=info)
     return {"ok": True}
 
 
 @router.post("/{mid}/ocr")
-async def ocr_material(mid: int, file: UploadFile = File(...), db: Session = Depends(get_db),
+def ocr_material(mid: int, file: UploadFile = File(...), db: Session = Depends(get_db),
                        user: User = Depends(get_current_user)):
     """上传材料原件 → OCR 识别 → 文本落库（关闭「OCR 不落库」缺口）。
 
@@ -153,7 +154,7 @@ async def ocr_material(mid: int, file: UploadFile = File(...), db: Session = Dep
     m = db.get(TrialMaterial, mid)
     if not m:
         raise HTTPException(404, "材料不存在")
-    data = await file.read()
+    data = file.file.read()
     if not data:
         raise HTTPException(400, "上传文件为空")
     name = (file.filename or "").lower()

@@ -63,7 +63,10 @@ def profile(db: Session, user: User, scope: tenancy.Scope) -> dict:
         "modules": None if scope.modules is None else sorted(scope.modules),
         # v3：部门之间数据完全隔离，没有跨部门数据范围；平台管理员只看平台共享内容与系统管理数据
         "data_scope": "platform" if scope.admin else "self",
-        "data_scope_label": "平台管理（不含各部门数据）" if scope.admin else ("本部门" if dept else "未分配部门"),
+        "data_scope_label": ("平台管理 · 审理数据只读" if scope.admin else "审理数据只读" if scope.trial_depts
+                             else "本部门" if dept else "未分配部门"),
+        # 审理数据查看账号（委领导、平台管理员）：前端隐藏办理按钮，接口侧另有 403 兜底
+        "trial_readonly": bool(scope.trial_depts),
     }
 
 
