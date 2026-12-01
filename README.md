@@ -134,7 +134,7 @@ git pull --ff-only
 sh ctas-system/scripts/deploy.sh
 ```
 
-从旧版更新时，首次启动会把已有审理数据移交案件审理室（保留原部门信息），并把证据指引等纳入知识库。新增部门后重跑部署即可为其开通 Nexent 租户。`ctas-system/.env` 保存数据库密码等密钥，请勿删除或重新生成。此目录的代码由开发仓库的 `scripts/publish_to_nexent_test.sh` 同步，请在开发仓库修改，不要直接改这里。
+从旧版更新时，首次启动会把已有审理数据移交案件审理室（保留原部门信息），并补齐法规库；重跑部署会把 28 部法规同步到各租户的知识库。知识库成品放在 [ctas-system/knowledge_base](ctas-system/knowledge_base)，用于核对或手工上传。服务器内存紧张时可分小批同步：`CTAS_KB_BATCH=2 sh ctas-system/scripts/deploy.sh`。新增部门后重跑部署即可为其开通 Nexent 租户。`ctas-system/.env` 保存数据库密码等密钥，请勿删除或重新生成。此目录的代码由开发仓库的 `scripts/publish_to_nexent_test.sh` 同步，请在开发仓库修改，不要直接改这里。
 
 ## 数据库与账号的关系
 
