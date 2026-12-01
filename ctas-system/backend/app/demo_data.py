@@ -1,9 +1,10 @@
 """演示数据夹具加载（幂等）：法规全集 + 审理全流程示范案件。
 
 数据来源（scripts/export_demo_fixtures.py 导出，随代码版本化）：
-- fixtures/regulations.json：法规库（2026-11-26 按共产党员网 / 新华网 / 人民网官方全文逐条核对；现行有效 19 部，另有未核实 / 历史文本 / 参考资料 10 部，不参与问答与知识库同步）；
+- fixtures/regulations.json：法规库（2026-11-26 按共产党员网 / 新华网 / 人民网官方全文逐条核对；现行有效 19 部，加带标注的
+  业务指引 5 部、待核对 2 部、参考资料 2 部，共 28 部参与问答与知识库；不完整的 1997 年《刑法》不参与）；
 - fixtures/showcase.json：审理示范案件（李某已执行报结、赵某已报告、王某独立建档）及其送审材料、文书、人员档案；
-  示范案件与演示数据集归演示部门（审查调查室），其他部门看不到。
+  示范案件归案件审理室，演示数据集归演示部门（审查调查室），其他部门看不到。
 
 启动时由 main.py 调用；只在缺数据时写入，重复启动不会重复导入。全部为虚构演示数据。
 """
@@ -100,6 +101,58 @@ def load_regulations(db: Session, reset: bool = False) -> int:
     return len(arts)
 
 
+GUIDES_KEY, GUIDES_VER = "kb_guides", "v2"
+
+
+def ensure_guides(db: Session) -> int:
+    """一次性：原 CTAS 系统的证据指引（业务指引）、衔接文件（待核对）、实务整理（参考资料）进入问答与知识库。
+    已有的由「未核实」改标（管理员改成其他状态的不动）；库里没有的按夹具补入。每个版本只执行一次，之后由管理员维护。"""
+    from app.rag.status import GUIDE, PENDING, REFERENCE
+    meta = db.get(M.PlatformMeta, GUIDES_KEY)
+    if meta is not None and meta.value == GUIDES_VER:
+        return 0
+    todo = (PENDING, REFERENCE) if meta is not None else (GUIDE, PENDING, REFERENCE)   # v1 已处理过证据指引
+    data = _load("regulations.json")
+    arts = data.get("regulation_articles") or []
+    have = {r.title: r for r in db.query(M.Regulation).all()}
+    n = 0
+    for r in data.get("regulations") or []:
+        if r.get("status") not in todo:
+            continue
+        obj = have.get(r["title"])
+        if obj is not None:
+            if obj.status == "未核实" and r["status"] != REFERENCE or obj.status == r["status"] and obj.source != r["source"]:
+                obj.status, obj.source, obj.is_official = r["status"], r["source"], False
+                n += 1
+            continue
+        obj = M.Regulation(**{k: v for k, v in _coerce(M.Regulation, r).items() if k != "id"})
+        db.add(obj)
+        db.flush()
+        for a in arts:
+            if a.get("regulation_id") == r["id"]:
+                row = {k: v for k, v in _coerce(M.RegulationArticle, a).items() if k != "id"}
+                row["regulation_id"] = obj.id
+                row["tf_vector"] = embeddings.embed_local(
+                    f"{a.get('chapter') or ''} {a.get('article_no') or ''} {a.get('content') or ''}")
+                db.add(M.RegulationArticle(**row))
+        n += 1
+    if meta is None:
+        db.add(M.PlatformMeta(key=GUIDES_KEY, value=GUIDES_VER))
+    else:
+        meta.value = GUIDES_VER
+    db.commit()
+    if n:
+        from app.rag import retrieve
+        retrieve.invalidate_corpus()
+    return n
+
+
+def _trial_dept(db: Session) -> int | None:
+    """审理示范案件归属部门（案件审理室）。"""
+    from app.tenancy import TRIAL_DEPT, dept_id_by_code
+    return dept_id_by_code(db, TRIAL_DEPT) or _demo_dept(db)
+
+
 def load_showcase(db: Session) -> int:
     data = _load("showcase.json")
     trials = data.get("trials") or []
@@ -109,8 +162,8 @@ def load_showcase(db: Session) -> int:
     if marker and db.scalar(select(func.count(M.Trial.id)).where(M.Trial.title == marker)):
         return 0
 
-    # 示范案件归演示部门（审查调查室）：其他部门看不到
-    demo = _demo_dept(db)
+    # 示范案件归案件审理室：其他业务部门看不到（委领导与平台管理员只读）
+    demo = _trial_dept(db)
 
     def own(obj):
         obj.dept_id = demo
@@ -237,6 +290,10 @@ def run(db: Session) -> dict:
         out["regulation_articles"] = load_regulations(db)
     except Exception as e:  # 夹具问题不应阻断启动
         db.rollback(); log.exception("load regulations failed: %s", e)
+    try:
+        out["kb_guides"] = ensure_guides(db)
+    except Exception as e:
+        db.rollback(); log.exception("ensure guides failed: %s", e)
     try:
         out["showcase_trials"] = load_showcase(db)
     except Exception as e:

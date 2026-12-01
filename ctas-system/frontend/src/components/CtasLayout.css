@@ -542,3 +542,34 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 14px; }
   .cx-assist-dock { position: fixed; right: 12px; top: 68px; bottom: 12px; height: auto; width: min(420px, 92vw); z-index: 30; }
   .cx-assist-tab { position: fixed; right: 0; top: 40%; z-index: 30; border-radius: 8px 0 0 8px; }
 }
+
+/* ---------------- 审理统计面板（沿用卡片 / 指标卡 / 待办列表，只补版式） ---------------- */
+.cx-td { display: flex; flex-direction: column; gap: 14px; }
+.cx-td .ji-page-header { margin-bottom: 0; }
+.cx-td-kpis { grid-template-columns: repeat(auto-fit, minmax(146px, 1fr)); }
+.cx-td-panel { min-width: 0; }
+.cx-td-panel > .cx-card-head .anticon { color: var(--cx-text-3); margin-right: 2px; }
+.cx-td-panel > .cx-card-head .cx-link .anticon { color: inherit; }
+.cx-td-note { font-weight: 400; font-size: 12.5px; color: var(--cx-text-2); margin-left: 10px; }
+.cx-td-sub { font-size: 12.5px; color: var(--cx-text-2); margin-bottom: 6px; }
+.cx-td-grid { display: grid; gap: 14px; align-items: start; }
+.cx-td-grid.wide { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
+.cx-td-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cx-td-grid.three > .cx-td-panel { height: 100%; }
+.cx-td .cx-dash-col { gap: 14px; }
+.cx-td-stages { display: flex; gap: 8px; flex-wrap: wrap; }
+.cx-td-stage {
+  flex: 1 1 110px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px; cursor: pointer;
+  border-radius: 8px; border: 1px solid var(--cx-border); background: var(--cx-surface-2); font: inherit;
+}
+.cx-td-stage:hover, .cx-td-stage:focus-visible { border-color: var(--cx-primary); background: var(--cx-primary-50); outline: none; }
+.cx-td-stage.branch { border-style: dashed; background: var(--cx-surface); }
+.cx-td-stage-num { font-size: 20px; font-weight: 700; color: var(--cx-text); line-height: 1.2; }
+.cx-td-stage-label { font-size: 12px; color: var(--cx-text-2); }
+.cx-td-meter-row { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.cx-td-meter-num { font-size: 26px; font-weight: 700; color: var(--cx-text); line-height: 1.1; }
+.cx-td-meter { height: 8px; border-radius: 6px; background: var(--cx-primary-100); overflow: hidden; }
+.cx-td-meter i { display: block; height: 100%; border-radius: 6px; background: var(--cx-primary); transition: width .3s; }
+.cx-td-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cx-td-hist { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px 24px; }
+@media (max-width: 1100px) { .cx-td-grid.wide, .cx-td-grid.three { grid-template-columns: minmax(0, 1fr); } }

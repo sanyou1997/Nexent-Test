@@ -6,7 +6,7 @@ import {
 } from '@ant-design/icons'
 import { api, errMsg } from '../api/client'
 
-interface OcrCfg { source: string; provider: string; pdf_mode: string; urls: Record<string, string>; from?: string }
+interface OcrCfg { source: string; provider: string; pdf_mode: string; urls: Record<string, string>; from?: string; auto?: boolean }
 interface AsrCfg { source: string; provider: string; urls: Record<string, string>; qwen_model: string; from?: string }
 interface NexentCfg {
   ok: boolean; error: string; tenant: string; fetched_at: string
@@ -25,6 +25,7 @@ interface Settings {
 
 const OCR_DESC: Record<string, string> = {
   umi_ocr: '与 Nexent「文件解析」共用的 Umi-OCR，返回逐行文字与坐标，支持原文对照高亮。',
+  mineru: '与扫描 PDF 共用 MinerU：按段落返回文字与坐标，可还原表格；不需要另外部署 Umi-OCR。',
   paddle_ocr: 'Nexent 接入的 PaddleOCR（PaddleX /ocr 接口），返回逐行文字与坐标。',
   paddle_layout: 'Nexent 接入的 PP-StructureV3 版面解析，只返回正文，无逐行坐标。',
 }
@@ -147,11 +148,11 @@ export default function RecognitionSettings() {
               <Segmented size="small" value={s.ocr.source} onChange={(v) => setOcr({ source: String(v) })}
                 options={[{ label: '跟随 Nexent', value: 'nexent' }, { label: '手动配置', value: 'manual' }]} />
             </div>
-            <div className="cx-eff">当前生效：{s.labels.ocr} · {eff.ocr.pdf_mode === 'mineru' ? '扫描 PDF 交 MinerU' : '扫描 PDF 逐页 OCR'} {fromTag(eff.ocr.from)}</div>
+            <div className="cx-eff">当前生效：{s.labels.ocr} · {eff.ocr.pdf_mode === 'mineru' ? '扫描 PDF 交 MinerU' : '扫描 PDF 逐页 OCR'} {fromTag(eff.ocr.from)}{eff.ocr.auto ? ' · 未部署 Umi-OCR，图片自动用 MinerU' : ''}</div>
 
             {s.ocr.source === 'nexent' ? (
               <div className="cx-muted" style={{ fontSize: 13, lineHeight: 1.8, marginTop: 10 }}>
-                每次识别前读取 Nexent「文件解析」的选择：Nexent 选 MinerU 时，扫描版 PDF 整份交 MinerU、图片用 Umi-OCR；选 Umi-OCR / PaddleOCR 时，图片和扫描页都用该服务。读取失败时使用「手动配置」中的设置。
+                每次识别前读取 Nexent「文件解析」的选择：Nexent 选 MinerU 时，扫描版 PDF 整份交 MinerU，图片用 Umi-OCR（现场没有部署 Umi-OCR 时自动用 MinerU）；选 Umi-OCR / PaddleOCR 时，图片和扫描页都用该服务。读取失败时使用「手动配置」中的设置。
                 <Space style={{ marginTop: 8 }} wrap>
                   <Button size="small" icon={<ThunderboltOutlined />} loading={testing === 'ocr'}
                     onClick={() => runTest('ocr', 'ocr', eff.ocr.provider, eff.ocr.urls[eff.ocr.provider])}>测试图片识别</Button>

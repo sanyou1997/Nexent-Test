@@ -70,7 +70,7 @@ def main():
     with TestClient(app) as client:
         # ---------- 登录 ----------
         # 示范案件归演示部门（审查调查室）；部门之间数据隔离，须用该部门账号检查
-        r = client.post("/api/auth/login", json={"username": "scdc", "password": "Sc@123456"})
+        r = client.post("/api/auth/login", json={"username": "shenli", "password": dict((u[0], u[1]) for u in __import__("app.seed", fromlist=["USERS"]).USERS)["shenli"]})
         check("C0 登录 scdc（审查调查室）", r.status_code == 200, r.text[:200])
         if r.status_code != 200:
             return finish()

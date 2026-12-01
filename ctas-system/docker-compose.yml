@@ -44,6 +44,12 @@ services:
       CORS_ORIGINS: ${CTAS_CORS_ORIGINS:-http://localhost:8090,http://127.0.0.1:8090}
       # —— Nexent：智能体会话 / 场景智能体 / 知识库（北向 API，Key 在「系统管理 → Nexent 接入」填写）——
       NEXENT_BASE_URL: ${NEXENT_BASE_URL:-http://nexent-northbound:5013}
+      # 浏览器打开 Nexent 工作台的地址；留空时页面按「当前访问的主机 + 3000 端口」给出
+      NEXENT_WEB_URL: ${NEXENT_WEB_URL:-}
+      # —— 智能体并发上限（app/agent_gate.py，0 = 不限）：全平台 / 单部门同时运行数，超出的排队 ——
+      CTAS_AGENT_MAX_CONCURRENT: ${CTAS_AGENT_MAX_CONCURRENT:-32}
+      CTAS_AGENT_MAX_PER_DEPT: ${CTAS_AGENT_MAX_PER_DEPT:-12}
+      CTAS_AGENT_QUEUE_TIMEOUT: ${CTAS_AGENT_QUEUE_TIMEOUT:-180}
       # —— 识别服务：默认跟随 Nexent 租户「文件解析」配置（只读连接，见 docker/nexent-readonly-role.sql）——
       NEXENT_DB_DSN: ${NEXENT_DB_DSN:-}
       CTAS_OCR_PROVIDER: ${CTAS_OCR_PROVIDER:-umi_ocr}
@@ -52,6 +58,7 @@ services:
       CTAS_UMI_OCR_URL: ${CTAS_UMI_OCR_URL:-http://nexent-umi-ocr:1224}
       CTAS_PADDLE_OCR_URL: ${CTAS_PADDLE_OCR_URL:-http://host.docker.internal:8080}
       CTAS_MINERU_URL: ${CTAS_MINERU_URL:-http://host.docker.internal:18001}
+      CTAS_MINERU_MAX_INFLIGHT: ${CTAS_MINERU_MAX_INFLIGHT:-8}
       CTAS_PARAFORMER_URL: ${CTAS_PARAFORMER_URL:-http://host.docker.internal:18095}
       CTAS_QWEN_ASR_URL: ${CTAS_QWEN_ASR_URL:-http://nexent-qwen-asr:8000}
       CTAS_QWEN_ASR_MODEL: ${CTAS_QWEN_ASR_MODEL:-Qwen/Qwen3-ASR-0.6B}

@@ -377,10 +377,10 @@ def fix_verify(data: VerifyIn, db: Session = Depends(get_db),
 
 
 @router.post("/file")
-async def verify_file(file: UploadFile = File(...), db: Session = Depends(get_db),
+def verify_file(file: UploadFile = File(...), db: Session = Depends(get_db),
                       user: User = Depends(get_current_user)):
     """上传 Word/Excel/文本文件做离线校验。"""
-    data = await file.read()
+    data = file.file.read()
     if len(data) > MAX_FILE_SIZE:
         raise HTTPException(413, "文件超过 20MB 限制")
     name = file.filename or "未命名"
@@ -831,12 +831,12 @@ def _with_ids(blocks: list[dict]) -> list[dict]:
 
 
 @router.post("/standardize/import")
-async def std_import(file: UploadFile | None = File(None), text: str = Form(""), doc_id: int = Form(0),
+def std_import(file: UploadFile | None = File(None), text: str = Form(""), doc_id: int = Form(0),
                      db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """导入素材（文件 / 粘贴文本 / 文书库）→ 要素识别 → 规范修正 → 校验（规范化前后各一次）。"""
     data, name = None, ""
     if file is not None and file.filename:
-        data = await file.read()
+        data = file.file.read()
         if len(data) > MAX_FILE_SIZE:
             raise HTTPException(413, "文件超过 20MB 限制")
         if not data:

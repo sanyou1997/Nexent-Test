@@ -8,7 +8,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
-from app import audit, gongwen
+from app import audit, gongwen, tenancy
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.llm import provider
@@ -241,7 +241,7 @@ def render_template(tid: int, data: TemplateRenderIn, db: Session = Depends(get_
 
 
 @router.post("/templates/upload")
-async def upload_template(
+def upload_template(
     file: UploadFile = File(...),
     name: str = Form(""),
     doc_type: str = Form("自定义"),
@@ -250,7 +250,7 @@ async def upload_template(
 ):
     """上传自定义模板（.docx 或 .txt），自动解析 {{占位符}} 生成字段清单。"""
     fname = (file.filename or "").lower()
-    data = await file.read()
+    data = file.file.read()
     if not data:
         raise HTTPException(400, "上传文件为空")
     try:
@@ -401,7 +401,10 @@ def pin_template(tid: int, db: Session = Depends(get_db),
 @router.get("/case-sources")
 def case_sources(q: str = "", db: Session = Depends(get_db),
                  user: User = Depends(get_current_user)):
-    """可带入的案件要素来源清单：本部门的审理事项（业务办理模块下线后，案管 / 党风来源不再提供）。"""
+    """可选的要素来源清单：本部门的审理事项。没有审理业务的部门直接填写，不依赖这里。"""
+    scope = tenancy.current_scope(db)
+    if scope is not None and (not scope.has_module("trials") or scope.trial_depts):   # 查看账号不把审理数据带进文书
+        return []
     tq = db.query(Trial)
     if q:
         like = f"%{q}%"
@@ -418,6 +421,8 @@ def case_source_fields(case_type: str, case_id: int, template_id: int = 0,
     """按模板字段把审理事项要素映射为可带入的填写值（别名匹配，未命中返回空）。"""
     if case_type != "trial":
         raise HTTPException(400, "case_type 仅支持 trial（审理事项）")
+    if tenancy.is_viewer(db):
+        raise HTTPException(403, tenancy.TRIAL_READONLY_MSG)
     obj = db.get(Trial, case_id)
     if not obj:
         raise HTTPException(404, "审理事项不存在")
@@ -453,11 +458,7 @@ def case_source_fields(case_type: str, case_id: int, template_id: int = 0,
 
 @router.get("")
 def list_docs(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    # 行级权限演示：办案人员/审理室仅见本人相关，管理员与信访室全局可见
-    q = db.query(Document).order_by(Document.id.desc())
-    if user.role in ("banan", "shenli"):
-        q = q.filter(Document.created_by == user.id)
-    docs = q.all()
+    docs = db.query(Document).order_by(Document.id.desc()).all()      # 部门隔离在 ORM 层
     if not docs:
         return []
     # 批量预取模板/创建者/确认者/版本，消除 N+1
@@ -482,8 +483,6 @@ def list_docs(db: Session = Depends(get_db), user: User = Depends(get_current_us
 def list_docs_lite(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """轻量列表：仅返回 id / title / content，供文书校验页「从已生成文书导入」下拉使用。"""
     q = db.query(Document).order_by(Document.id.desc())
-    if user.role in ("banan", "shenli"):
-        q = q.filter(Document.created_by == user.id)
     return [{"id": d.id, "title": d.title, "content": d.content} for d in q.all()]
 
 
@@ -518,7 +517,7 @@ def generate(data: DocumentGenerateIn, db: Session = Depends(get_db),
         content = content.replace("{{" + k + "}}", v or "〔待补充〕")
     # 未填写的占位符统一标记，避免残留在正式文书里
     content = re.sub(r"\{\{[^}]+\}\}", "〔待补充〕", content)
-    title = f"{data.case_name or '某某'}——{tpl.name}（AI初稿）"
+    title = f"{data.case_name}——{tpl.name}（AI初稿）" if (data.case_name or "").strip() else f"{tpl.name}（AI初稿）"
 
     mode = "template+rules"
     llm_rejected = False
@@ -597,8 +596,6 @@ def update_doc(did: int, data: DocumentUpdateIn, db: Session = Depends(get_db),
         raise HTTPException(404, "文书不存在")
     if d.status != "AI初稿":
         raise HTTPException(400, "已定稿文书不可修改")
-    if user.role == "banan" and d.created_by != user.id:
-        raise HTTPException(403, "只能修改本人创建的文书")
     last = db.query(DocumentVersion).filter(
         DocumentVersion.document_id == did).order_by(
         DocumentVersion.version_no.desc()).first()
@@ -614,10 +611,12 @@ def update_doc(did: int, data: DocumentUpdateIn, db: Session = Depends(get_db),
 @router.post("/{did}/confirm")
 def confirm_doc(did: int, db: Session = Depends(get_db),
                  user: User = Depends(get_current_user)):
-    """定稿须审理室/管理员确认 —— 责任链：AI初稿 → 承办人修改 → 审理确认。"""
+    """定稿确认（本部门人员）—— 责任链：AI 初稿 → 承办人修改 → 确认定稿，确认人与时间留痕。"""
     d = db.get(Document, did)
     if not d:
         raise HTTPException(404, "文书不存在")
+    if d.status == "已定稿":
+        raise HTTPException(400, "该文书已定稿")
     d.status = "已定稿"
     d.confirmed_by = user.id
     d.confirmed_at = datetime.utcnow()

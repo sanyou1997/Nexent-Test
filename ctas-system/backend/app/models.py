@@ -78,7 +78,7 @@ class User(Base):
     username = Column(String(50), unique=True, index=True, nullable=False)
     password_hash = Column(String(200), nullable=False)
     real_name = Column(String(50), default="")
-    # 角色：admin 平台管理员 / staff 业务人员（xinfang / banan / shenli 为旧版岗位，升级时并为 staff）
+    # 角色：admin 平台管理员 / leader 委领导（审理数据只读）/ staff 业务人员（xinfang / banan / shenli 为旧版岗位，升级时并为 staff）
     role = Column(String(20), default="staff", nullable=False)
     dept_id = Column(Integer, ForeignKey("departments.id"), index=True, nullable=True)  # 所属部门（租户）
     is_active = Column(Boolean, default=True)
@@ -90,7 +90,7 @@ class Regulation(SharedReadOnly, Base):
     title = Column(String(200), nullable=False)
     version = Column(String(50), default="")
     effective_date = Column(String(20), default="")
-    status = Column(String(20), default="现行有效")  # 现行有效 / 已废止
+    status = Column(String(20), default="现行有效")  # 见 app/rag/status.py
     source = Column(String(200), default="公开文本（演示语料）")
     # 正式文档标记：原件入库（官方发布文本），只读、不可编辑
     is_official = Column(Boolean, default=False)
@@ -188,6 +188,7 @@ class Document(DeptOwned, Base):
     created_by = Column(Integer, ForeignKey("users.id"))
     confirmed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     confirmed_at = Column(DateTime, nullable=True)
+    origin_dept_id = Column(Integer, nullable=True)   # 审理文书移交案件审理室之前的归属部门
     created_at = Column(DateTime, default=datetime.utcnow)
 
 class DocumentVersion(DeptOwned, Base):
@@ -441,6 +442,8 @@ class Trial(DeptGrantable, Base):
     restore_rights_at = Column(DateTime, nullable=True)  # 留党察看期满恢复党员权利时间
     execution_closed = Column(Integer, default=0)       # 回证是否归档报结（缺项不得报结）
     execution_closed_at = Column(DateTime, nullable=True)
+    archived_at = Column(DateTime, nullable=True)        # 归档时间（审理数据管理）：归档后台账与统计默认不计，可恢复
+    origin_dept_id = Column(Integer, nullable=True)      # 移交案件审理室之前的归属部门（还原用）
     property_disposal = Column(Text, default="")         # 涉案财物处置意见
     physical_evidence = Column(JSON, default=list)        # 物证情况审查：查封扣押/用赃款购买的赃物及照片条目
     evidence_review = Column(JSON, default=dict)          # 物证情况审查（取证要点三维度）结果
@@ -571,6 +574,7 @@ class TrialMaterial(DeptOwned, Base):
     ocr_status = Column(String(10), default="")        # "" / 已识别 / 识别失败
     ocr_at = Column(DateTime, nullable=True)
     note = Column(Text, default="")                    # 阅卷笔记/备注
+    origin_dept_id = Column(Integer, nullable=True)    # 移交案件审理室之前的归属部门
     created_by = Column(Integer, ForeignKey("users.id"))
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -608,6 +612,7 @@ class Appeal(DeptOwned, Base):
     reappeal_note = Column(Text, default="")
     finalized_at = Column(DateTime, nullable=True)              # 终结时间
     correction_note = Column(Text, default="")                  # 纠错执行说明（变更/撤销时恢复权利/待遇/名誉）
+    origin_dept_id = Column(Integer, nullable=True)             # 移交案件审理室之前的归属部门
     created_by = Column(Integer, ForeignKey("users.id"))
     created_at = Column(DateTime, default=datetime.utcnow)
 

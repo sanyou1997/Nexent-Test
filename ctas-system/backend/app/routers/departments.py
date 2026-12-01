@@ -16,13 +16,13 @@ from app import audit, tenancy
 from app.database import get_db
 from app.deps import ROLE_NAMES, get_current_user, require_roles
 from app.models import (
-    Alert, Archive, BankStatement, Dataset, Department, Document, HistoricalReport, Transcript, Trial, User,
+    Alert, BankStatement, Dataset, Department, Document, HistoricalReport, Transcript, Trial, User,
 )
 
 router = APIRouter(prefix="/api/departments", tags=["departments"])
 
 # 部门数据量概览（只统计条数，不返回内容）
-SUMMARY = [("trials", "审理事项", Trial), ("documents", "文书", Document), ("archives", "档案", Archive),
+SUMMARY = [("trials", "审理事项", Trial), ("documents", "文书", Document),
            ("transcripts", "录音转写", Transcript), ("bank", "资金流水", BankStatement),
            ("datasets", "碰撞数据集", Dataset), ("hits", "碰撞命中", Alert),
            ("reports", "历史报告", HistoricalReport)]

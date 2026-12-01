@@ -77,7 +77,7 @@ def _transcribe_bg(tid: int, data: bytes, lang: str = "zh", speaker_count: int =
 
 
 @router.post("/upload")
-async def upload(
+def upload(
     background: BackgroundTasks,
     file: UploadFile = File(...),
     lang: str = Form("zh"),
@@ -89,7 +89,7 @@ async def upload(
     if recognizer.effective()["asr"]["provider"] == "builtin" and not recognizer.builtin_available()["asr"]:
         raise HTTPException(501, "语音识别引擎未安装，请在「系统管理 → 识别服务」使用 Nexent 的转写服务")
 
-    data = await file.read()
+    data = file.file.read()
     if not data:
         raise HTTPException(400, "上传文件为空")
     if len(data) > MAX_AUDIO_MB * 1024 * 1024:
@@ -148,6 +148,13 @@ def list_all(db: Session = Depends(get_db), user: User = Depends(get_current_use
     users = {u.id: u for u in db.query(User).filter(User.id.in_(uids)).all()} if uids else {}
     return [_out(t, (users.get(t.created_by).real_name if t.created_by and users.get(t.created_by) else ""))
             for t in rows]
+
+
+@router.get("/health")
+def asr_health(user: User = Depends(get_current_user)):
+    """录音转写页的服务状态提示：当前语音识别服务能否连上。"""
+    from app import recognizer
+    return recognizer.service_health("asr")
 
 
 @router.get("/{tid}")

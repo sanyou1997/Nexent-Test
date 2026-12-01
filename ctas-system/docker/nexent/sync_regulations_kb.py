@@ -14,6 +14,7 @@ import asyncio
 import io
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -37,9 +38,34 @@ ES = os.environ.get("ELASTICSEARCH_HOST", "http://nexent-elasticsearch:9200")
 ES_HEADERS = {"Authorization": "ApiKey " + os.environ["ELASTICSEARCH_API_KEY"]} if os.environ.get("ELASTICSEARCH_API_KEY") else {}
 
 
+class ESUnavailable(RuntimeError):
+    pass
+
+
 def es_count(index: str, query: dict) -> int:
-    r = requests.post(f"{ES}/{index}/_count", headers=ES_HEADERS, json={"query": query}, timeout=15, verify=False)
-    return r.json().get("count", 0) if r.ok else 0
+    """查询失败必须报错：曾把失败当作 0 条，ES 异常期间会把全部法规判为「有变化」先删后传，知识库被清空。"""
+    try:
+        r = requests.post(f"{ES}/{index}/_count", headers=ES_HEADERS, json={"query": query}, timeout=30, verify=False)
+    except requests.RequestException as e:
+        raise ESUnavailable(f"连不上 Elasticsearch：{type(e).__name__}") from e
+    if not r.ok:
+        raise ESUnavailable(f"Elasticsearch 查询返回 {r.status_code}（索引 {index}）")
+    body = r.json()
+    if (body.get("_shards") or {}).get("failed"):
+        raise ESUnavailable(f"索引 {index} 有分片不可用")
+    return body.get("count", 0)
+
+
+def ensure_index_ready(index: str) -> None:
+    """动手改知识库之前先确认索引可用（green / yellow），否则中止，不做任何改动。"""
+    try:
+        r = requests.get(f"{ES}/_cluster/health/{index}", headers=ES_HEADERS, params={"timeout": "20s", "wait_for_status": "yellow"},
+                         timeout=40, verify=False)
+        status = r.json().get("status", "")
+    except (requests.RequestException, ValueError) as e:
+        raise ESUnavailable(f"连不上 Elasticsearch：{type(e).__name__}") from e
+    if status not in ("green", "yellow"):
+        raise ESUnavailable(f"知识库索引 {index} 状态为 {status or r.status_code}，不可用")
 
 
 def chunks_of(index: str, filename: str) -> int:
@@ -51,6 +77,13 @@ def has_fingerprint(index: str, filename: str, fp: str) -> bool:
                                      "must": [{"match_phrase": {"content": f"同步指纹 {fp}"}}]}}) > 0
 
 
+def safe_chunks(index: str, manifest: dict) -> dict:
+    try:
+        return {n: chunks_of(index, n) for n in manifest}
+    except ESUnavailable:
+        return {}            # 只是汇总展示，入库情况以 still_processing 为准
+
+
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--email", required=True)
@@ -58,6 +91,7 @@ async def main():
     ap.add_argument("--kb", default="纪检监察业务平台法规库")
     ap.add_argument("--embedding-model-id", type=int, default=None)
     ap.add_argument("--wait", type=int, default=600, help="等待入库完成的秒数（0 不等待）")
+    ap.add_argument("--batch", type=int, default=6, help="每批入库的文件数（0 = 一次全传）")
     a = ap.parse_args()
 
     src = Path(a.dir)
@@ -81,6 +115,8 @@ async def main():
             ingroup_permission="READ_ONLY", embedding_model_id=emb_id, preserve_source_file=True)
         index, created = res["id"], True
 
+    if not created:
+        ensure_index_ready(index)
     listed = await ElasticSearchService.list_files(index, include_chunks=False, vdb_core=vdb)
     existing: dict[str, list[str]] = {}
     for f in listed.get("files", []):
@@ -92,6 +128,10 @@ async def main():
             skipped.append(name)
             continue
         to_upload.append(name)
+
+    # 指纹全部比对完、确认 ES 正常后才开始删改；比对期间任何查询失败都会中止（见 es_count）
+    if not created:
+        ensure_index_ready(index)
 
     async def drop(name: str):
         for path in existing.get(name, []):
@@ -107,34 +147,53 @@ async def main():
         if name and name not in manifest:  # 主本已下架 / 改名
             await drop(name)
             removed.append(name)
-    for name in to_upload:
-        await drop(name)
-
-    tasks = None
-    if to_upload:
+    # 分批入库：一批入完再传下一批。一次全传会同时占满解析、向量与 Elasticsearch，内存紧张的机器上会把 ES 压垮
+    tasks, pending, stopped = None, set(), ""
+    batch = a.batch if a.batch > 0 else max(1, len(to_upload))
+    t0 = time.time()
+    for k in range(0, len(to_upload), batch):
+        group = to_upload[k:k + batch]
+        try:
+            ensure_index_ready(index) if not created or k else None
+        except ESUnavailable as e:
+            stopped = str(e)
+            pending |= set(to_upload[k:])       # 这些还没有动过，旧内容仍在库里
+            break
+        for name in group:
+            await drop(name)
         files = [UploadFile(file=io.BytesIO((src / n).read_bytes()), filename=n,
-                            headers=Headers({"content-type": "text/markdown"})) for n in to_upload]
+                            headers=Headers({"content-type": "text/markdown"})) for n in group]
         errors, paths, names = await upload_files_impl("minio", files, None, index, uid,
                                                        uploader_tenant_id=tid, upload_owner_service=CONFIG_SERVICE_NAME)
         if errors:
             print(json.dumps({"upload_errors": errors}, ensure_ascii=False))
         params = ProcessParams(chunking_strategy="by_title", source_type="minio", index_name=index,
                                authorization=generate_session_jwt(uid))
-        tasks = await trigger_data_process([{"path_or_url": p, "filename": n} for p, n in zip(paths, names)], params)
-
-    pending = set(to_upload)
-    t0 = time.time()
-    while pending and a.wait and time.time() - t0 < a.wait:
-        await asyncio.sleep(5)
-        pending = {n for n in pending if not has_fingerprint(index, n, manifest[n]["fingerprint"])}
+        tasks = await trigger_data_process([{"path_or_url": x, "filename": n} for x, n in zip(paths, names)], params)
+        wait = set(group)
+        while wait and a.wait and time.time() - t0 < a.wait:
+            await asyncio.sleep(5)
+            try:
+                wait = {n for n in wait if not has_fingerprint(index, n, manifest[n]["fingerprint"])}
+            except ESUnavailable:
+                continue      # 入库期间 ES 短暂不可用：继续等，到时仍未入库的列入 still_processing
+        pending |= wait
+        if a.wait and wait and time.time() - t0 >= a.wait:
+            pending |= set(to_upload[k + batch:])
+            stopped = "等待超时"
+            break
 
     print(json.dumps(dict(
         tenant=tid[:8], kb=a.kb, index=index, created=created,
-        uploaded=len(to_upload), skipped=len(skipped), removed=removed,
+        uploaded=len(to_upload), skipped=len(skipped), removed=removed, stopped=stopped,
         still_processing=sorted(pending), task_submit=("ok" if tasks else None) if to_upload else "n/a",
-        chunks={n: chunks_of(index, n) for n in manifest},
+        chunks=safe_chunks(index, manifest),
     ), ensure_ascii=False))
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except ESUnavailable as e:
+        print(f"同步中止（未改动知识库）：{e}。常见原因是内存不足，恢复 Elasticsearch 后重跑", file=sys.stderr)
+        sys.exit(3)

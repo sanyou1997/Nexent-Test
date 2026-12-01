@@ -10,7 +10,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app import audit, gongwen
+from app import audit, gongwen, tenancy
 from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.decision import build_decision_document
@@ -43,6 +43,12 @@ ACTION_LABEL = {
     "trial_evidence_review": "物证情况审查",
     "trial_physical_evidence": "物证登记",
     "trial_material_check": "移送材料校验",
+    "trial_execution_report": "生成执行情况报告",
+    "trial_edit": "修改建档信息",
+    "trial_archive": "归档",
+    "trial_unarchive": "恢复归档",
+    "nexent_chat": "AI 协审对话",
+    "nexent_save_doc": "AI 稿存为文书",
 }
 
 
@@ -559,7 +565,9 @@ def _procedure_check(t: "Trial", c: "Case") -> dict:
 
 
 # 系统辅助动作：属工具行为而非审理经过节点，不进「二、案件来源及审理经过」
-_JOURNEY_SKIP = {"trial_report", "trial_sentencing_ref", "trial_extract"}
+_JOURNEY_SKIP = {"trial_report", "trial_sentencing_ref", "trial_extract",
+                 # 数据维护与 AI 对话不是审理程序，不写进审理报告的「审理经过」
+                 "trial_edit", "trial_archive", "trial_unarchive", "nexent_chat", "nexent_save_doc"}
 
 
 def _trial_journey(db: Session, t: Trial, c: "Case" = None) -> str:
@@ -572,9 +580,7 @@ def _trial_journey(db: Session, t: Trial, c: "Case" = None) -> str:
         if c.opened_at:
             src += f"，{str(c.opened_at)[:10]} 受理"
         parts.append(src)
-    logs = (db.query(AuditLog)
-            .filter(AuditLog.resource_type == "trial", AuditLog.resource_id == str(t.id))
-            .order_by(AuditLog.id.asc()).all())
+    logs = tenancy.trial_logs(db, "trial", t.id).all()
     # 按动作聚合：同一动作多次执行合并为「起~止 动作（N次）」，避免轨迹堆砌
     grouped: dict = {}
     order: list = []
@@ -747,6 +753,7 @@ def _trial_out(db: Session, t: Trial) -> dict:
         "sentencing_ref": t.sentencing_ref or {},
         "report_doc_id": t.report_doc_id,
         "status": t.status,
+        "archived_at": t.archived_at.strftime("%Y-%m-%d %H:%M") if t.archived_at else "",
         "created_by": creator.real_name or creator.username if creator else "",
         "confirmed_at": t.confirmed_at.strftime("%Y-%m-%d %H:%M") if t.confirmed_at else "",
         "confirmed_note": t.confirmed_note or "",
@@ -798,8 +805,8 @@ def _trial_out(db: Session, t: Trial) -> dict:
 @router.get("")
 def list_trials(status: str = "", q: str = "", overdue: bool = False, page: int = 1, per_page: int = 20,
                 db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """审理台账：支持状态/关键词/超期筛选 + 服务端分页。"""
-    query = db.query(Trial)
+    """审理台账：支持状态/关键词/超期筛选 + 服务端分页（已归档的在「审理数据管理」查看）。"""
+    query = db.query(Trial).filter(Trial.archived_at.is_(None))
     if status:
         query = query.filter(Trial.status == status)
     if q:
@@ -826,7 +833,7 @@ def list_trials(status: str = "", q: str = "", overdue: bool = False, page: int 
 
 @router.get("/stats")
 def trials_stats(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    ts = db.query(Trial).all()
+    ts = db.query(Trial).filter(Trial.archived_at.is_(None)).all()
     by_status: dict = {}
     for t in ts:
         by_status[t.status] = by_status.get(t.status, 0) + 1
@@ -901,9 +908,7 @@ def trial_timeline(tid: int, db: Session = Depends(get_db),
     t = db.get(Trial, tid)
     if not t:
         raise HTTPException(404, "审理事项不存在")
-    logs = (db.query(AuditLog)
-            .filter(AuditLog.resource_type == "trial", AuditLog.resource_id == str(tid))
-            .order_by(AuditLog.id.asc()).all())
+    logs = tenancy.trial_logs(db, "trial", tid).all()
     items = []
     for lg in logs:
         d = lg.detail if isinstance(lg.detail, dict) else {}
@@ -944,7 +949,7 @@ def trial_report_export(tid: int, db: Session = Depends(get_db),
         raise HTTPException(404, "审理事项不存在")
     if not t.report_doc_id:
         raise HTTPException(404, "尚未生成审理报告")
-    d = db.get(Document, t.report_doc_id)
+    d = tenancy.linked_document(db, t.report_doc_id)
     if not d:
         raise HTTPException(404, "审理报告已不存在")
     c = db.get(Case, t.case_id) if t.case_id else None
@@ -965,7 +970,7 @@ def trial_report_view(tid: int, db: Session = Depends(get_db),
         raise HTTPException(404, "审理事项不存在")
     if not t.report_doc_id:
         raise HTTPException(404, "尚未生成审理报告")
-    d = db.get(Document, t.report_doc_id)
+    d = tenancy.linked_document(db, t.report_doc_id)
     if not d:
         raise HTTPException(404, "审理报告已不存在")
     c = db.get(Case, t.case_id) if t.case_id else None
@@ -1259,7 +1264,7 @@ def _attach_refs(db: Session, user: User, t: Trial, refs: list[dict]) -> list[di
 
 
 @router.post("/extract")
-async def intake_extract(file: UploadFile = File(...), db: Session = Depends(get_db),
+def intake_extract(file: UploadFile = File(...), db: Session = Depends(get_db),
                          user: User = Depends(get_current_user)):
     """上传审查调查报告/移送材料（Word/PDF/TXT）→ 自动识别审理建档字段，回填新建表单。
 
@@ -1267,7 +1272,7 @@ async def intake_extract(file: UploadFile = File(...), db: Session = Depends(get
     """
     from app.report_extract import extract_text
     from app.trial_extract import extract_trial_fields as _extract_fields
-    data = await file.read()
+    data = file.file.read()
     if len(data) > 30 * 1024 * 1024:
         raise HTTPException(413, "文件过大（≤30MB）")
     try:
@@ -1627,7 +1632,7 @@ def get_decision(tid: int, db: Session = Depends(get_db), user: User = Depends(g
         raise HTTPException(404, "审理事项不存在")
     if not t.decision_doc_id:
         return {"decision": None}
-    doc = db.get(Document, t.decision_doc_id)
+    doc = tenancy.linked_document(db, t.decision_doc_id)
     if not doc:
         return {"decision": None}
     return {"decision": {"doc_id": doc.id, "title": doc.title, "content": doc.content,

@@ -105,7 +105,7 @@ def _index_text(r: HistoricalReport) -> str:
 # ================================================================ 批量导入
 
 @router.post("/batch-import")
-async def batch_import(
+def batch_import(
     files: list[UploadFile] = File(...),
     use_llm: bool = Form(True),
     source: str = Form("批量导入"),
@@ -132,7 +132,7 @@ async def batch_import(
         try:
             if ext not in _ALLOWED_EXT:
                 raise ValueError(f"不支持的格式 .{ext}（仅支持 docx/pdf/txt）")
-            data = await f.read()
+            data = f.file.read()
             if not data:
                 raise ValueError("文件为空")
             if len(data) > _MAX_FILE_MB * 1024 * 1024:

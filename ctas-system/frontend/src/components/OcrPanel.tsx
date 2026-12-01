@@ -20,9 +20,10 @@ interface OcrPanelProps {
   accept?: 'image' | 'all'        // 'all' 同时支持 图片 + PDF
   onInsert?: (text: string) => void   // 提供时显示"填入"按钮（信访登记等场景）
   insertLabel?: string
+  onResult?: (text: string) => void   // 识别结果变化时通知页面（供助手附带）
 }
 
-export default function OcrPanel({ accept = 'all', onInsert, insertLabel = '填入登记内容' }: OcrPanelProps) {
+export default function OcrPanel({ accept = 'all', onInsert, insertLabel = '填入登记内容', onResult }: OcrPanelProps) {
   const [loading, setLoading] = useState(false)
   const [errTip, setErrTip] = useState('')
   const [source, setSource] = useState<'image' | 'pdf' | null>(null)
@@ -36,7 +37,7 @@ export default function OcrPanel({ accept = 'all', onInsert, insertLabel = '填�
   const [view, setView] = useState<'text' | 'compare'>('compare')
   const [enhanced, setEnhanced] = useState(true)   // 手写增强预处理（去噪/二值化/纠偏 + 纪检纠错）
   const objRef = useRef<string>('')
-  const imgDims = useRef<{ w: number; h: number }>({ w: 0, h: 0 })
+  const [imgDims, setImgDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 })   // 图片加载后触发重绘，识别框才会显示
 
   const reset = () => {
     if (objRef.current) URL.revokeObjectURL(objRef.current)
@@ -60,7 +61,7 @@ export default function OcrPanel({ accept = 'all', onInsert, insertLabel = '填�
       const fd = new FormData()
       fd.append('file', file)
       const qs = enhanced ? '?preprocess=1&correct=1' : '?preprocess=0&correct=0'
-      const { data } = await api.post('/ocr' + qs, fd, { timeout: 180000 })
+      const { data } = await api.post('/ocr' + qs, fd, { timeout: 900000 })
       if (data?.mode !== 'ocr') throw new Error('返回格式异常')
       setPages(data.pages || [])
       setSource(data.source === 'pdf' ? 'pdf' : 'image')
@@ -78,10 +79,11 @@ export default function OcrPanel({ accept = 'all', onInsert, insertLabel = '填�
       const detail = errMsg(e)
       if (code === 501) setErrTip('OCR 引擎未安装：请在后端执行 pip install rapidocr-onnxruntime 后重启服务。')
       else if (code === 400) setErrTip(detail)
-      else if (code === 422) setErrTip(`解析失败：${detail}`)
+      else if (code === 422) setErrTip(detail)
       else setErrTip(detail || '识别失败')
-      message.error(detail)
+      const keep = detail || '识别失败'
       reset()
+      setErrTip(keep)
     } finally {
       setLoading(false)
     }
@@ -96,6 +98,7 @@ export default function OcrPanel({ accept = 'all', onInsert, insertLabel = '填�
   }
 
   const allText = pages.map((p) => p.text).join('\n\n')
+  useEffect(() => { onResult?.(allText) }, [allText]) // eslint-disable-line react-hooks/exhaustive-deps
   const copy = () => { if (!allText) return; navigator.clipboard?.writeText(allText).then(() => message.success('已复制识别文本')) }
   const download = () => {
     if (!allText) return
@@ -107,7 +110,7 @@ export default function OcrPanel({ accept = 'all', onInsert, insertLabel = '填�
 
   const cur = pages[curPage] || null
   const displayImg = source === 'image' ? objUrl : (cur?.page_image || '')
-  const dims = source === 'image' ? imgDims.current : { w: cur?.width || 0, h: cur?.height || 0 }
+  const dims = source === 'image' ? imgDims : { w: cur?.width || 0, h: cur?.height || 0 }
   const showOverlay = !!cur && cur.boxes.length > 0 && !!displayImg && dims.w > 0
   // 原文对照的行：有识别框则用框，否则按文本换行（无框联动）
   const lines: { text: string; idx: number }[] = cur
@@ -128,10 +131,10 @@ export default function OcrPanel({ accept = 'all', onInsert, insertLabel = '填�
               {accept === 'all' ? '上传图片 / PDF' : '上传图片'}
             </Button>
           </Upload>
-          <Tooltip title="开启后先做去噪/二值化/倾斜纠偏再识别，并套用纪检纠错词典；对手写与拍照材料识别率提升明显。关闭可对比原链路。">
+          <Tooltip title="开启后套用纪检纠错词典，并修正汉字之间的标点误识；关闭可查看识别服务的原始结果。">
             <Space size={6}>
               <Switch size="small" checked={enhanced} onChange={setEnhanced} />
-              <Typography.Text style={{ fontSize: 13 }}>手写增强</Typography.Text>
+              <Typography.Text style={{ fontSize: 13 }}>识别纠错</Typography.Text>
             </Space>
           </Tooltip>
           {source === 'pdf' && pages.length > 1 && (
@@ -180,7 +183,7 @@ export default function OcrPanel({ accept = 'all', onInsert, insertLabel = '填�
             {displayImg ? (
               <div style={{ position: 'relative', background: '#000', borderRadius: 8, overflow: 'hidden' }}>
                 <img src={displayImg} alt="待识别" style={{ width: '100%', display: 'block', opacity: 0.96 }}
-                  onLoad={(e) => { if (source === 'image') { const el = e.currentTarget; imgDims.current = { w: el.naturalWidth, h: el.naturalHeight } } }} />
+                  onLoad={(e) => { if (source === 'image') { const el = e.currentTarget; setImgDims({ w: el.naturalWidth, h: el.naturalHeight }) } }} />
                 {showOverlay && (
                   <svg viewBox={`0 0 ${dims.w} ${dims.h}`}
                     style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'auto', cursor: 'pointer' }}>

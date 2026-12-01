@@ -23,9 +23,9 @@ export const GROUP_THEME: Record<string, GroupTheme> = {
 // 路由 → 所属分组（与 CtasLayout 的导航分组保持一致）
 const ROUTE_GROUP: Record<string, string> = {
   '/dashboard': 'g1', '/qa': 'g1', '/verify': 'g1', '/ocr': 'g1', '/transcripts': 'g1',
-  '/archives': 'g1', '/data-intake': 'g1', '/assistant': 'g1', '/education': 'g1',
+  '/data-intake': 'g1', '/assistant': 'g1', '/education': 'g1',
   '/historical-reports': 'g1',
-  '/ctas-dashboard': 'g1',
+  '/trial-dashboard': 'g2', '/trial-data': 'g2',
   '/petitions': 'g2', '/cases': 'g2', '/trials': 'g2', '/conduct': 'g2', '/inspections': 'g2',
   '/documents': 'g2', '/bank': 'g2', '/ctas-materials': 'g2',
   '/supervise': 'g3', '/alerts': 'g3', '/clue': 'g3', '/integrity': 'g3',

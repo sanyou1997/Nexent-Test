@@ -1,7 +1,8 @@
 """账号管理：账号归属部门（租户）+ 角色。
 
-- 平台管理员只能在系统管理部门（只做平台管理，看不到各部门数据）；
-- 业务人员只能在业务部门（监督检查室 / 审查调查室），只看得到本部门上传的数据。
+- 平台管理员只能在系统管理部门（做平台管理；审理数据只读，看不到其他部门数据）；
+- 委领导只能在系统管理部门（没有系统管理权限；审理数据只读）；
+- 业务人员只能在业务部门（监督检查室 / 审查调查室 / 案件审理室），只看得到本部门上传的数据。
 """
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -38,8 +39,10 @@ def _dept(db: Session, dept_id: int | None) -> Department:
 def _check_pair(role: str, d: Department) -> None:
     if role == "admin" and not d.is_system:
         raise HTTPException(400, "平台管理员只能归属系统管理部门（管理员看不到各部门数据）")
-    if role != "admin" and d.is_system:
-        raise HTTPException(400, "业务人员须归属业务部门，系统管理部门只放平台管理员")
+    if role == "leader" and not d.is_system:
+        raise HTTPException(400, "委领导账号归属系统管理部门（审理数据只读，不属于某个业务部门）")
+    if role not in ("admin", "leader") and d.is_system:
+        raise HTTPException(400, "业务人员须归属业务部门，系统管理部门只放平台管理员与委领导")
 
 
 def _out(u: User, names: dict[int, str]) -> dict:

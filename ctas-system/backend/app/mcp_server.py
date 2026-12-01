@@ -24,6 +24,7 @@ from starlette.responses import JSONResponse
 from app import audit, tenancy
 from app.database import SessionLocal, install_tenancy
 from app.models import Case, Trial
+from app.rag.status import note as status_note
 
 install_tenancy()
 # 本连接的鉴权结果：None = 平台级令牌（数据工具须带 ticket）；Scope = 部门级令牌
@@ -200,7 +201,8 @@ def get_regulation_article(law: str, article_no: str) -> dict:
         a = db.get(RegulationArticle, aid)
         reg = db.get(Regulation, a.regulation_id)
         return {"found": True, "law": reg.title, "version": reg.version, "status": reg.status,
-                "chapter": a.chapter, "article_no": a.article_no, "content": a.content}
+                "chapter": a.chapter, "article_no": a.article_no, "content": a.content,
+                **({"note": status_note(reg.status)} if status_note(reg.status) else {})}
     finally:
         db.close()
 
@@ -349,6 +351,60 @@ def _bank_row(r: dict) -> dict:
     return {"date": r.get("date", ""), "time": r.get("time", ""), "counterparty": r.get("counterparty", ""),
             "summary": r.get("summary") or r.get("desc") or "", "amount": round(abs(amt), 2),
             "direction": "流入" if inflow else "流出"}
+
+
+@mcp.tool()
+def list_transcripts(ticket: str, keyword: str = "", limit: int = 20) -> dict:
+    """列出本部门的录音转写记录：transcript_id、文件名、时长、状态、说话人数、是否已有纪要、时间。
+    keyword 按文件名或转写全文筛选。ticket 为平台提供的数据凭证。"""
+    from app.models import Transcript
+    db, err = _open(ticket)
+    if err:
+        return err
+    try:
+        q = db.query(Transcript)
+        if keyword:
+            k = f"%{keyword}%"
+            q = q.filter(or_(Transcript.filename.like(k), Transcript.text.like(k)))
+        rows = q.order_by(Transcript.id.desc()).limit(max(1, min(limit, 50))).all()
+        _log(db, "list_transcripts", {"keyword": keyword, "hits": len(rows)})
+        return {"total": len(rows), "items": [{
+            "transcript_id": t.id, "filename": t.filename, "duration_s": t.duration_s or 0, "status": t.status,
+            "speakers": t.speaker_count or 0, "has_minutes": bool(t.minutes), "chars": len(t.text or ""),
+            "created_at": t.created_at.strftime("%Y-%m-%d %H:%M") if t.created_at else ""} for t in rows]}
+    finally:
+        db.close()
+
+
+@mcp.tool()
+def get_transcript(ticket: str, transcript_id: int, offset: int = 0, with_time: bool = False) -> dict:
+    """取本部门一份录音转写稿的全文，每次最多 6000 字，长稿用 offset 续取（next_offset 为空即取完）。
+    with_time=true 时按分段返回，带时间戳与说话人。已有的会议纪要一并返回。ticket 为平台提供的数据凭证。"""
+    from app.models import Transcript
+    db, err = _open(ticket)
+    if err:
+        return err
+    try:
+        t = db.get(Transcript, int(transcript_id))
+        if not t:
+            return {"error": f"录音转写记录 {transcript_id} 不存在"}
+        _log(db, "get_transcript", {"transcript_id": t.id, "offset": offset, "with_time": with_time})
+        if with_time and t.segments:
+            names = t.speaker_names or {}
+            body = "\n".join(
+                f"[{s.get('ts') or s.get('start')}] "
+                f"{names.get(str(s.get('speaker', 0))) or '说话人' + chr(65 + int(s.get('speaker') or 0) % 26)}：{s.get('text', '')}"
+                for s in t.segments)
+        else:
+            body = t.text or ""
+        start = max(0, int(offset or 0))
+        part = body[start:start + 6000]
+        return {"transcript_id": t.id, "filename": t.filename, "status": t.status, "text": part,
+                "total_chars": len(body), "next_offset": start + len(part) if start + len(part) < len(body) else None,
+                "minutes": _cut(t.minutes) if start == 0 else "",
+                "note": "机器转写稿，可能有错字；说话人按停顿划分，不是声纹识别"}
+    finally:
+        db.close()
 
 
 @mcp.tool()

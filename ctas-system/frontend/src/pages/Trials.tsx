@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   Card, Table, Button, Drawer, Form, Input, Select, Tag, Space, message,
   Descriptions, Modal, Typography, Row, Col, Segmented, Empty, Statistic, Spin,
-  Timeline, Divider, Radio, Switch, Alert, DatePicker, Upload, Checkbox, Steps, Tabs,
+  Timeline, Divider, Radio, Switch, Alert, DatePicker, Upload, Checkbox, Steps, Tabs, ConfigProvider,
 } from 'antd'
 import dayjs from 'dayjs'
 import {
@@ -13,7 +13,7 @@ import {
   FileDoneOutlined, EditOutlined, DeleteOutlined, ProfileOutlined,
   RobotOutlined, ArrowLeftOutlined, CloseOutlined, RightOutlined,
 } from '@ant-design/icons'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth, ROLE_NAMES } from '../auth'
 import RegRefDrawer from './RegRefDrawer'
@@ -40,23 +40,6 @@ function SlaBadges({ sla }: { sla: any }) {
   return <Tag color="green">时限内 · {sla.due_at}</Tag>
 }
 
-function BarListMini({ data }: { data: Record<string, number> }) {
-  const max = Math.max(1, ...Object.values(data))
-  return (
-    <div>
-      {Object.entries(data).map(([k, v]) => (
-        <div key={k} style={{ display: 'flex', alignItems: 'center', marginBottom: 4 }}>
-          <div style={{ width: 110, fontSize: 12 }}>{k}</div>
-          <div style={{ flex: 1, background: '#eef1f5', borderRadius: 3, height: 14, margin: '0 8px' }}>
-            <div style={{ width: `${v / max * 100}%`, background: '#1d4ed8', height: 14, borderRadius: 3 }} />
-          </div>
-          <div style={{ width: 28, fontSize: 12, textAlign: 'right' }}>{v}</div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 // ===================== 审理申诉复查 =====================
 const APPEAL_STATUS_COLOR: Record<string, string> = {
   待受理: 'default', 复查中: 'blue', 不予受理: 'red',
@@ -74,7 +57,8 @@ function AppealSlaBadge({ sla }: { sla: any }) {
 
 function AppealsPanel({ pendingTrial, onClearPending }: { pendingTrial: number | null; onClearPending: () => void }) {
   const { user } = useAuth()
-  const canConclude = ['shenli', 'admin'].includes(user?.role || '')
+  const ro = !!user?.trial_readonly
+  const canConclude = !!user && !ro      // 旧版只有「审理室」岗位可作结论；v3 起岗位统一为业务人员，数据按部门隔离
   const [rows, setRows] = useState<any[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -196,7 +180,7 @@ function AppealsPanel({ pendingTrial, onClearPending }: { pendingTrial: number |
             options={APPEAL_STATUS_FLOW.map((s) => ({ label: s, value: s }))} />
           <Button type={overdueOnly ? 'primary' : 'default'} danger={overdueOnly} icon={<WarningOutlined />}
             onClick={() => { setOverdueOnly(!overdueOnly); setPage(1) }}>超期预警{overdueOnly ? '（已筛）' : ''}</Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => { form.resetFields(); setRegisterOpen(true) }}>登记申诉</Button>
+          {!ro && <Button type="primary" icon={<PlusOutlined />} onClick={() => { form.resetFields(); setRegisterOpen(true) }}>登记申诉</Button>}
         </Space>
         <Table rowKey="id" size="small" loading={loading} columns={columns} dataSource={rows} scroll={{ x: 1000 }} pagination={{
           current: page, pageSize: perPage, total, showSizeChanger: true, showTotal: (t) => `共 ${t} 条`,
@@ -233,6 +217,7 @@ function AppealsPanel({ pendingTrial, onClearPending }: { pendingTrial: number |
             </Descriptions>
 
             <Card size="small" title="申诉复查办理" style={{ marginTop: 12 }}>
+              <ConfigProvider componentDisabled={ro}>
               <Space wrap>
                 {detail.status === '待受理' && (
                   <Button icon={<CheckCircleOutlined />} onClick={() => { setAcceptDecision(detail.accept_decision || '受理'); setAcceptReason(detail.accept_reason || ''); setAcceptOpen(true) }}>受理审核</Button>
@@ -242,7 +227,7 @@ function AppealsPanel({ pendingTrial, onClearPending }: { pendingTrial: number |
                 )}
                 {detail.status === '复查中' && detail.reviewer_id && (
                   <Button type="primary" icon={<AuditOutlined />}
-                    disabled={!canConclude} onClick={() => { if (!canConclude) { message.warning('须审理室或管理员作复查结论'); return } setConclusion('维持'); setConcludeReason(''); setConcludeNote(''); setConcludeOpen(true) }}>复查结论</Button>
+                    disabled={!canConclude} onClick={() => { if (!canConclude) { message.warning('请先登录'); return } setConclusion('维持'); setConcludeReason(''); setConcludeNote(''); setConcludeOpen(true) }}>复查结论</Button>
                 )}
                 {['已维持', '已变更', '已撤销'].includes(detail.status) && !detail.served_at && (
                   <Button icon={<FileProtectOutlined />} onClick={() => { setServeNote(''); setServeOpen(true) }}>送达备案</Button>
@@ -257,9 +242,10 @@ function AppealsPanel({ pendingTrial, onClearPending }: { pendingTrial: number |
                   </>
                 )}
                 {detail.decision_doc_id && (
-                  <Button icon={<FileTextOutlined />} onClick={() => showDecision(detail)}>复查决定书</Button>
+                  <Button disabled={false} icon={<FileTextOutlined />} onClick={() => showDecision(detail)}>复查决定书</Button>
                 )}
               </Space>
+              </ConfigProvider>
               {term && <div style={{ marginTop: 8, color: '#94a3b8', fontSize: 12 }}>该申诉复查已终结，流程不可再变更。</div>}
             </Card>
 
@@ -341,7 +327,7 @@ function AppealsPanel({ pendingTrial, onClearPending }: { pendingTrial: number |
       </Modal>
 
       {/* 复查结论 */}
-      <Modal title={`复查结论（须审理室/管理员） · ${detail?.code || ''}`} open={concludeOpen}
+      <Modal title={`复查结论 · ${detail?.code || ''}`} open={concludeOpen}
         onOk={() => aact(detail, 'conclude', { conclusion, reason: concludeReason, review_note: concludeNote }, '已作出复查结论并生成决定书', () => setConcludeOpen(false))}
         onCancel={() => setConcludeOpen(false)} okText="确定" okButtonProps={{ disabled: !canConclude }} destroyOnClose>
         <Form layout="vertical">
@@ -412,8 +398,12 @@ function AppealsPanel({ pendingTrial, onClearPending }: { pendingTrial: number |
 
 export default function Trials() {
   const { user } = useAuth()
-  const canConfirm = ['shenli', 'admin'].includes(user?.role || '')
-  const [view, setView] = useState<'list' | 'stats' | 'appeal'>('list')
+  const ro = !!user?.trial_readonly   // 委领导、平台管理员：只读查看（接口侧同样限制）
+  const canConfirm = !!user && !ro       // 同上：本部门业务人员可定稿、制作决定，操作人与时间留痕
+  const [search, setSearch] = useSearchParams()
+  const viewParam = search.get('view')
+  const view: 'list' | 'appeal' = viewParam === 'appeal' ? viewParam : 'list'
+  const setView = (v: 'list' | 'appeal') => setSearch(v === 'list' ? {} : { view: v })
   const [appealPendingTrial, setAppealPendingTrial] = useState<number | null>(null)
   const [rows, setRows] = useState<any[]>([])
   const [total, setTotal] = useState(0)
@@ -421,7 +411,6 @@ export default function Trials() {
   const [perPage, setPerPage] = useState(10)
   const [loading, setLoading] = useState(false)
   const [stats, setStats] = useState<any>(null)
-  const [statsLoading, setStatsLoading] = useState(false)
   const [fStatus, setFStatus] = useState('')
   const [overdueOnly, setOverdueOnly] = useState(false)
   const [searchInput, setSearchInput] = useState('')
@@ -538,8 +527,7 @@ export default function Trials() {
       .finally(() => setLoading(false))
   }
   const loadStats = () => {
-    setStatsLoading(true)
-    api.get('/trials/stats').then(({ data }) => setStats(data)).catch(() => setStats(null)).finally(() => setStatsLoading(false))
+    api.get('/trials/stats').then(({ data }) => setStats(data)).catch(() => setStats(null))
   }
   // 接收驾驶舱下钻：审理状态饼图 / 超期 KPI 带参进入
   useEffect(() => {
@@ -547,11 +535,9 @@ export default function Trials() {
     const st = sp.get('status'); const od = sp.get('overdue')
     if (st) setFStatus(st)
     if (od === '1') setOverdueOnly(true)
-    const vw = sp.get('view')
-    if (vw === 'appeal' || vw === 'stats') setView(vw)
     const op = Number(sp.get('open') || 0)
     if (op) openDetail({ id: op })
-    if (sp.get('create') === '1') openCreate()
+    if (sp.get('create') === '1' && !ro) openCreate()
     if (op || sp.get('create')) window.history.replaceState(null, '', '/trials')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -1173,7 +1159,7 @@ export default function Trials() {
                   {detail.decision_doc_id ? '重新生成处分决定书' : '制作处分决定书'}
                 </Button>
                 {detail.decision_doc_id && (
-                  <Button icon={<FileTextOutlined />} onClick={() => viewDecision(detail.id)}>查看决定书</Button>
+                  <Button disabled={false} icon={<FileTextOutlined />} onClick={() => viewDecision(detail.id)}>查看决定书</Button>
                 )}
                 <Button type="primary" icon={<CheckCircleOutlined />}
                   disabled={!canConfirm || detail.status !== '已定稿'}
@@ -1222,7 +1208,7 @@ export default function Trials() {
                         </div>
                       </div>
                       {detail.execution_closed ? null : (
-                        <Button size="small" type="link" disabled={detail.execution_closed}
+                        <Button size="small" type="link" disabled={ro || detail.execution_closed}
                           onClick={() => {
                             setItemEditKey(it.key); setItemEditStatus(it.status || 'pending')
                             setItemEditAt(it.at || ''); setItemEditNote(it.note || ''); setItemEditOpen(true)
@@ -1475,8 +1461,8 @@ export default function Trials() {
             <Card size="small" title="审理报告" style={{ marginTop: 12 }}>
               {detail.report_doc_id ? (
                 <Space>
-                  <Button size="small" icon={<FileTextOutlined />} onClick={() => showReport(detail)}>查看报告</Button>
-                  <Button size="small" icon={<DownloadOutlined />} onClick={() => downloadReport(detail)}>下载</Button>
+                  <Button disabled={false} size="small" icon={<FileTextOutlined />} onClick={() => showReport(detail)}>查看报告</Button>
+                  <Button disabled={false} size="small" icon={<DownloadOutlined />} onClick={() => downloadReport(detail)}>下载</Button>
                   <Tag color="orange">AI 初稿，须人工审核后定稿</Tag>
                 </Space>
               ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未生成" />}
@@ -1495,8 +1481,8 @@ export default function Trials() {
               <Button type="primary" icon={<FileSearchOutlined />} onClick={genReport}>生成审理报告{pickedRefs.length ? `（含${pickedRefs.length}条类案）` : ''}</Button>
               <Button icon={<RedoOutlined />} onClick={() => { setAppealPendingTrial(detail.id); setView('appeal') }}>发起申诉复查</Button>
               <Button type="primary" icon={<AuditOutlined />}
-                onClick={() => { if (!canConfirm) { message.warning('须审理室或管理员确认定稿'); return } setConfirmOpen(true) }}
-                disabled={detail.status === '已定稿'}>定稿确认</Button>
+                onClick={() => { if (!canConfirm) { message.warning('请先登录'); return } setConfirmOpen(true) }}
+                disabled={ro || detail.status === '已定稿'}>定稿确认</Button>
             </Space>
             </Card>
     </>
@@ -1567,19 +1553,36 @@ export default function Trials() {
     <div>
       <div className="cx-page-head" style={{ marginBottom: 16 }}>
         <div>
-          <div className="cx-page-title"><FileDoneOutlined /> 审理台账</div>
-          <div className="cx-page-sub">受理 → 阅卷审查 → 见面谈话 → 审理报告 → 定稿 → 处分决定 → 执行回证，全流程在案件工作台内办理。</div>
+          <div className="cx-page-title"><FileDoneOutlined /> 审理台账（CTAS 审理辅助）</div>
+          <div className="cx-page-sub">点击任一审理事项进入 CTAS 案件工作台：受理 → 阅卷审查 → 定性量纪 → 见面谈话 → 审理报告 → 定稿 → 处分决定 → 执行回证。</div>
         </div>
         <Space wrap>
           <Segmented value={view} onChange={(v) => setView(v as any)} options={[
             { label: '审理台账', value: 'list', icon: <FileSearchOutlined /> },
-            { label: '效能统计', value: 'stats', icon: <BarChartOutlined /> },
             { label: '申诉复查', value: 'appeal', icon: <RedoOutlined /> },
           ]} />
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建审理</Button>
+          <Button icon={<BarChartOutlined />} onClick={() => navigate('/trial-dashboard')}>统计面板</Button>
+          {!ro && <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建审理</Button>}
           <Button icon={<FileSearchOutlined />} onClick={() => { setRegRefSeed(''); setRegRefOpen(true) }}>相关依据检索</Button>
         </Space>
       </div>
+
+      {view === 'list' && ro && (
+        <Alert type="info" showIcon style={{ marginBottom: 12 }}
+          message="只读查看：可查看案件审理室的全部审理事项、材料、文书与流程轨迹，不能办理或修改"
+          description="办理审理请用案件审理室账号登录（在「用户管理」建立）。" />
+      )}
+      {view === 'list' && !ro && !loading && total === 0 && !q && !fStatus && !overdueOnly && (
+        <Card size="small" style={{ marginBottom: 12 }} title="怎样进入 CTAS 审理界面">
+          <Steps size="small" responsive items={[
+            { title: '建档', status: 'process', description: '点右上角「新建审理」，可导入审查调查报告自动识别字段' },
+            { title: '送审材料', status: 'process', description: '左侧「送审材料」：登记材料、OCR、完整度检查' },
+            { title: '进入案件工作台', status: 'process', description: '回到本页点击该事项，打开 CTAS 案件工作台' },
+            { title: '办理', status: 'process', description: '六个页签：概览、流程办理、阅卷审查、定性量纪、报告与定稿、流程轨迹' },
+            { title: '后续', status: 'process', description: '处分决定、执行回证；申诉在左侧「申诉复查」办理' },
+          ]} />
+        </Card>
+      )}
 
       {view === 'list' && (
         <Card size="small">
@@ -1615,35 +1618,13 @@ export default function Trials() {
         </Card>
       )}
 
-      {view === 'stats' && (
-        <Spin spinning={statsLoading}>
-          {stats && (
-            <Row gutter={12}>
-              <Col span={6}><Card><Statistic title="审理事项总数" value={stats.total} /></Card></Col>
-              <Col span={6}><Card><Statistic title="已定稿" value={stats.done} /></Card></Col>
-              <Col span={6}><Card><Statistic title="超期预警" value={stats.overdue_total} valueStyle={{ color: stats.overdue_total ? '#b91c1c' : undefined }} /></Card></Col>
-              <Col span={6}><Card><Statistic title="未办结" value={stats.unresolved_total} /></Card></Col>
-              <Col span={8}><Card size="small" title="受理决定分布"><BarListMini data={stats.by_accept} /></Card></Col>
-              <Col span={8}><Card size="small" title="按状态"><BarListMini data={stats.by_status} /></Card></Col>
-              <Col span={8}><Card size="small" title="效能指标">
-                <div style={{ fontSize: 13, lineHeight: 2 }}>
-                  受理数：<b>{stats.accepted_total}</b> / 待受理：{stats.not_accepted_total}<br />
-                  见面谈话：<b>{stats.interviewed_total}</b><br />
-                  退回补证：<b>{stats.returned_total}</b> · 宣布执行：<b>{stats.executed_total}</b>
-                </div>
-              </Card></Col>
-            </Row>
-          )}
-        </Spin>
-      )}
-
       {view === 'appeal' && (
         <AppealsPanel pendingTrial={appealPendingTrial} onClearPending={() => setAppealPendingTrial(null)} />
       )}
 
       <Drawer
         open={detailOpen} onClose={() => setDetailOpen(false)} width="100%" placement="right"
-        rootClassName={`cx-wb${aiOpen ? '' : ' ai-off'}`} closable={false}
+        rootClassName={`cx-wb${aiOpen && !ro ? '' : ' ai-off'}`} closable={false}
         styles={{ body: { padding: 0 } }}
       >
         {detail && (
@@ -1668,9 +1649,11 @@ export default function Trials() {
                 <div className="cx-wb-actions">
                   <Button icon={<FileSearchOutlined />} onClick={() => { setRegRefSeed(`${detail.case_subject || ''} ${detail.title || ''}`.trim()); setRegRefOpen(true) }}>相关依据</Button>
                   <Button icon={<FileTextOutlined />} onClick={() => setWbTab('report')}>报告与定稿</Button>
-                  <Button type={aiOpen ? 'primary' : 'default'} icon={<RobotOutlined />} onClick={() => setAiOpen(!aiOpen)}>
-                    {aiOpen ? '收起 AI 协审' : 'AI 协审'}
-                  </Button>
+                  {ro ? <Tag color="gold" style={{ alignSelf: 'center' }}>只读查看</Tag> : (
+                    <Button type={aiOpen ? 'primary' : 'default'} icon={<RobotOutlined />} onClick={() => setAiOpen(!aiOpen)}>
+                      {aiOpen ? '收起 AI 协审' : 'AI 协审'}
+                    </Button>
+                  )}
                   <Button icon={<CloseOutlined />} onClick={() => setDetailOpen(false)}>关闭</Button>
                 </div>
               </div>
@@ -1690,14 +1673,17 @@ export default function Trials() {
             </div>
             <div className="cx-wb-body">
               <div className="cx-wb-main">
-                {wbTab === 'overview' && wbOverview}
-                {wbTab === 'flow' && wbFlow}
-                {wbTab === 'review' && wbReview}
-                {wbTab === 'sentencing' && wbSentencing}
-                {wbTab === 'report' && wbReport}
-                {wbTab === 'timeline' && wbTimeline}
+                {/* 只读账号：办理类按钮与输入整体置灰，查看 / 下载类按钮单独放开 */}
+                <ConfigProvider componentDisabled={ro}>
+                  {wbTab === 'overview' && wbOverview}
+                  {wbTab === 'flow' && wbFlow}
+                  {wbTab === 'review' && wbReview}
+                  {wbTab === 'sentencing' && wbSentencing}
+                  {wbTab === 'report' && wbReport}
+                  {wbTab === 'timeline' && wbTimeline}
+                </ConfigProvider>
               </div>
-              <div className="cx-wb-ai">{wbAi}</div>
+              {!ro && <div className="cx-wb-ai">{wbAi}</div>}
             </div>
           </>
         )}

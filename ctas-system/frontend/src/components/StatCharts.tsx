@@ -1,4 +1,4 @@
-import { ReactNode } from 'react'
+import { ReactNode, useEffect, useRef, useState } from 'react'
 
 /** 轻量统计图表组件集（纯 SVG，零第三方依赖）。
  *  信创离线环境不便再装图表库，且本组件只需柱状/折线/环形三种形态。 */
@@ -176,6 +176,84 @@ export function StatTile({ label, value, suffix, color, icon }: {
       </div>
       <div style={{ fontSize: 22, fontWeight: 600, color: color || '#0f172a', lineHeight: 1.4 }}>
         {value}{suffix && <span style={{ fontSize: 12, fontWeight: 400, color: '#94a3b8', marginLeft: 3 }}>{suffix}</span>}
+      </div>
+    </div>
+  )
+}
+
+/** 多序列折线（单一纵轴）：图例常驻，悬停出竖线与提示；随容器宽度自适应 */
+export function LineTrend({ labels, series, height = 220 }: {
+  labels: string[]; series: { key: string; label: string; color: string; values: number[] }[]; height?: number
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const [w, setW] = useState(640)
+  const [at, setAt] = useState<number | null>(null)
+  useEffect(() => {
+    if (!box.current) return
+    const ro = new ResizeObserver((es) => setW(Math.max(280, es[0].contentRect.width)))
+    ro.observe(box.current)
+    return () => ro.disconnect()
+  }, [])
+  const padL = 30, padR = 14, padT = 10, padB = 24
+  const iw = w - padL - padR, ih = height - padT - padB
+  const peak = Math.max(1, ...series.flatMap((x) => x.values))
+  const step = Math.max(1, Math.ceil(peak / 4))
+  const max = step * Math.ceil(peak / step)
+  const ticks = Array.from({ length: max / step + 1 }, (_, i) => i * step)
+  const n = labels.length
+  const x = (i: number) => padL + (n > 1 ? (iw * i) / (n - 1) : iw / 2)
+  const y = (v: number) => padT + ih - (v / max) * ih
+  const every = Math.max(1, Math.ceil(n / Math.max(3, Math.floor(iw / 62))))
+  const move = (clientX: number) => {
+    const r = box.current!.getBoundingClientRect()
+    setAt(Math.max(0, Math.min(n - 1, Math.round(((clientX - r.left - padL) / Math.max(1, iw)) * (n - 1)))))
+  }
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 6 }}>
+        {series.map((s) => (
+          <span key={s.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#475569' }}>
+            <i style={{ width: 14, height: 2, borderRadius: 2, background: s.color, display: 'inline-block' }} />{s.label}
+            <b style={{ color: '#0f172a', fontWeight: 600 }}>{s.values.reduce((a, b) => a + b, 0)}</b>
+          </span>
+        ))}
+      </div>
+      <div ref={box} style={{ position: 'relative', height }} onMouseMove={(e) => move(e.clientX)} onMouseLeave={() => setAt(null)}>
+        <svg width={w} height={height} style={{ display: 'block' }} role="img"
+          aria-label={series.map((s) => `${s.label}共 ${s.values.reduce((a, b) => a + b, 0)}`).join('，')}>
+          {ticks.map((t) => (
+            <g key={t}>
+              <line x1={padL} x2={w - padR} y1={y(t)} y2={y(t)} stroke={t === 0 ? '#d5dbe5' : '#eef1f5'} />
+              <text x={padL - 8} y={y(t) + 3.5} textAnchor="end" fontSize={11} fill="#64748b">{t}</text>
+            </g>
+          ))}
+          {labels.map((l, i) => (n - 1 - i) % every === 0 && (
+            <text key={l} x={x(i)} y={height - 6} textAnchor={i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'} fontSize={11} fill="#64748b">{l.slice(2)}</text>
+          ))}
+          {at !== null && <line x1={x(at)} x2={x(at)} y1={padT} y2={padT + ih} stroke="#94a3b8" strokeDasharray="3 3" />}
+          {series.map((s) => (
+            <g key={s.key}>
+              <polyline points={s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ')} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+              {s.values.map((v, i) => (at === i || (at === null && i === n - 1)) && (
+                <circle key={i} cx={x(i)} cy={y(v)} r={4} fill={s.color} stroke="#fff" strokeWidth={2} />
+              ))}
+            </g>
+          ))}
+        </svg>
+        {at !== null && (
+          <div style={{
+            position: 'absolute', top: 8, left: Math.min(Math.max(0, x(at) + 12), w - 132), width: 120, pointerEvents: 'none',
+            background: '#fff', border: '1px solid #e4e8ef', borderRadius: 8, boxShadow: '0 8px 24px rgba(15,23,42,.1)', padding: '8px 10px', fontSize: 12,
+          }}>
+            <div style={{ color: '#64748b', marginBottom: 4 }}>{labels[at]}</div>
+            {series.map((s) => (
+              <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, lineHeight: 1.7 }}>
+                <i style={{ width: 8, height: 8, borderRadius: 2, background: s.color, display: 'inline-block' }} />
+                <span style={{ color: '#475569', flex: 1 }}>{s.label}</span><b style={{ color: '#0f172a' }}>{s.values[at]}</b>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )

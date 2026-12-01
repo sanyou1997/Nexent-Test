@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import RegulationArticle, Regulation
 from app.llm import embeddings
+from app.rag.status import KB_STATUSES, WEIGHTS, note
 
 _cache_lock = threading.Lock()
 _cache: dict = {"key": None, "rows": None, "idf": None, "reg_map": None}
@@ -39,9 +40,10 @@ def _load_corpus(db: Session):
     缓存的是纯 dict 数据（脱离 session 也可安全访问），不缓存 ORM 对象，
     避免下个请求 session 关闭后访问 r.tf_vector 触发 DetachedInstanceError。
     """
-    # 只检索「现行有效」的法规：已废止、历史文本、未核实的语料不作为问答依据
+    # 现行有效，以及业务指引 / 待核对 / 参考资料（命中时带标注）：已废止、历史文本、未核实的不参与问答
     regs = db.query(Regulation.id, Regulation.title, Regulation.status).all()
-    live = {r.id: r.title for r in regs if r.status == "现行有效"}
+    live = {r.id: r.title for r in regs if r.status in KB_STATUSES}
+    status = {r.id: r.status for r in regs}
     rows = [r for r in db.query(RegulationArticle).all() if r.regulation_id in live]
     # 缓存键含各法规状态：在别的进程里改了效力状态，这里也能感知
     key = (len(rows), max((r.id for r in rows), default=0), hash(tuple(sorted((r.id, r.status) for r in regs))))
@@ -52,7 +54,7 @@ def _load_corpus(db: Session):
             snapshot = [{
                 "id": r.id, "regulation_id": r.regulation_id,
                 "chapter": r.chapter or "", "article_no": r.article_no,
-                "content": r.content,
+                "content": r.content, "status": status.get(r.regulation_id, ""),
                 "tf_vector": r.tf_vector or {},
                 "dense_vector": r.dense_vector,
             } for r in rows]
@@ -74,10 +76,12 @@ def retrieve(db: Session, query: str, top_k: int | None = None) -> dict:
         s = embeddings.cosine_sparse(q_sparse, r.get("tf_vector") or {}, idf)
         if q_dense is not None and r.get("dense_vector"):
             s = 0.5 * s + 0.5 * embeddings.cosine_dense(q_dense, r["dense_vector"])
+        s *= WEIGHTS.get(r["status"], 1.0)
         scored.append({
             "article_id": r["id"], "regulation": reg_map.get(r["regulation_id"], ""),
             "chapter": r["chapter"], "article_no": r["article_no"],
             "content": r["content"], "score": round(s, 4),
+            "status": r["status"], "note": note(r["status"]),
         })
     scored.sort(key=lambda x: -x["score"])
     hits = scored[:top_k]

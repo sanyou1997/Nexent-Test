@@ -122,7 +122,7 @@ export const SUPPORT_MODULES: { name: string; route: string; what: string }[] = 
   { name: '法规智能问答', route: '/qa', what: '处分依据条款级检索 + 溯源' },
   { name: '历史报告库', route: '/historical-reports', what: '历史审理/审计报告导入、类案检索' },
   { name: '廉政档案画像', route: '/integrity', what: '被审查人人物信息参考' },
-  { name: '审理文书', route: '/documents', what: '模板库：上传 Word 解析字段、渲染、定稿' },
+  { name: '文书起草', route: '/documents', what: '模板库：上传 Word 解析字段、渲染、定稿' },
   { name: '文书校验', route: '/verify', what: '错别字/标点/排版校对' },
 ]
 
@@ -204,7 +204,7 @@ export const MODULE_GROUPS: { group: string; flows: ModuleFlow[] }[] = [
         ],
       },
       {
-        name: '审理文书',
+        name: '文书起草',
         route: '/documents',
         goal: '审理报告等文书的模板生成与定稿',
         steps: [

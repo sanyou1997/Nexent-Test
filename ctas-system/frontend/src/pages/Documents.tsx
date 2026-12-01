@@ -87,7 +87,7 @@ const SEV_COLOR: Record<string, string> = { error: 'red', warning: 'orange', inf
 const SEV_LABEL: Record<string, string> = { error: '错误', warning: '警告', info: '建议' }
 
 export default function Documents() {
-  const { user } = useAuth()
+  const { user, can } = useAuth()
   const [docs, setDocs] = useState<Doc[]>([])
   const [tpls, setTpls] = useState<Tpl[]>([])
   const [open, setOpen] = useState(false)
@@ -234,7 +234,7 @@ export default function Documents() {
     if (!detail) return
     try {
       const { data } = await api.post(`/documents/${detail.id}/confirm`)
-      message.success('文书已定稿（审理确认 · 责任链闭合）')
+      message.success('文书已定稿，确认人与时间已留痕')
       setDetail(data); setCheckRes(null); load()
     } catch (e) { message.error(errMsg(e)) }
   }
@@ -315,7 +315,7 @@ export default function Documents() {
       render: (t: string, r: Doc) => <a onClick={() => { setDetail(r); setEditText(r.content); setCheckRes(null) }}>{t}</a> },
     { title: '来源', dataIndex: 'source', width: 96,
       render: (v: string) => v ? <Tag color={SOURCE_COLOR[v] || 'default'} bordered={false}>{v}</Tag> : '-' },
-    { title: '案件', dataIndex: 'case_name', width: 150, ellipsis: true, render: (t: string) => t || '-' },
+    { title: '所属事项', dataIndex: 'case_name', width: 150, ellipsis: true, render: (t: string) => t || '-' },
     { title: '模板', dataIndex: 'template_name', width: 120, ellipsis: true },
     { title: '状态', dataIndex: 'status', width: 100,
       render: (s: string) => <Tag color={s === '已定稿' ? 'green' : s === 'AI初稿' ? 'gold' : 'blue'}>{s}</Tag> },
@@ -381,14 +381,14 @@ export default function Documents() {
     <>
       <PageHeader
         icon={<FileTextOutlined />}
-        title="审理文书库"
-        subtitle="流程生成、模板生成、智能体生成的文书统一归档：人工修改留痕 → 智能体校对 / 润色（另存新版本）→ 审理确认定稿"
+        title="文书起草"
+        subtitle="各部门通用：按模板起草通知、请示、报告、函、纪要和纪检监察文书 → 人工修改留痕 → 智能体校对 / 润色（另存新版本）→ 确认定稿"
         extra={<Button type="primary" icon={<FileAddOutlined />} onClick={() => setOpen(true)}>生成文书</Button>} />
       <Row gutter={16} align="top">
         <Col xs={24} xxl={17}>
           <Card size="small" style={{ marginBottom: 12 }}>
             <Space wrap>
-              <Input allowClear prefix={<SearchOutlined />} placeholder="搜索标题 / 案件名"
+              <Input allowClear prefix={<SearchOutlined />} placeholder="搜索标题 / 所属事项"
                 style={{ width: 220 }} value={search} onChange={(e) => setSearch(e.target.value)} />
               <Select allowClear placeholder="按状态筛选" style={{ width: 140 }}
                 value={statusFilter || undefined} onChange={(v) => setStatusFilter(v || '')}
@@ -419,8 +419,7 @@ export default function Documents() {
                 value={tplType || undefined}
                 onChange={(v) => { setTplType(v || ''); load(tplSearch, v || '') }}
                 options={Array.from(new Set([
-                  '初核报告', '审查调查报告', '审理报告', '立案决定书', '廉政意见', '自定义',
-                  ...tpls.map((t) => t.doc_type),
+                  ...tpls.map((t) => t.doc_type), '自定义',
                 ])).map((x) => ({ value: x, label: x }))} />
             </Space>
             <Collapse ghost defaultActiveKey={[]} items={[{
@@ -447,20 +446,24 @@ export default function Documents() {
               options={tpls.map((t) => ({ value: t.id, label: `${t.name}（${t.doc_type} · ${t.fields.length}字段）` }))} />
           </Form.Item>
 
-          {/* 要素联动：从本部门的审理事项带入，免重复录入 */}
-          <Form.Item label="从审理事项带入（可选）"
-            extra="选择本部门的审理事项，自动填充匹配字段（被审查调查人 / 单位 / 问题性质等）">
-            <Select allowClear showSearch placeholder="搜索审理事项标题、被审查调查人"
-              filterOption={false}
-              onFocus={() => loadCaseSources('')} onSearch={loadCaseSources}
-              onChange={applyCase}
-              options={caseSources.map((c) => ({
-                value: `${c.case_type}:${c.id}`,
-                label: `${c.code || ''} ${c.title || ''}${c.subject ? ' · ' + c.subject : ''}`,
-              }))} />
+          <Form.Item name="case_name" label="所属事项（选填）" extra="用于文书标题和检索，如工作事项、线索或案件名称；不填则以模板名称命名">
+            <Input placeholder="如：第四季度监督检查" />
           </Form.Item>
 
-          <Form.Item name="case_name" label="案件名称"><Input placeholder="如：张某某违规收受礼金案" /></Form.Item>
+          {/* 有审理业务的部门才显示：从本部门的审理事项带入要素，免重复录入。其他部门直接填写即可 */}
+          {can('trials') && !user?.trial_readonly && (
+            <Form.Item label="从审理事项带入（选填）"
+              extra="只有办理审理事项时才需要：自动填充匹配字段（被审查调查人 / 单位 / 问题性质等）">
+              <Select allowClear showSearch placeholder="搜索审理事项标题、被审查调查人"
+                filterOption={false}
+                onFocus={() => loadCaseSources('')} onSearch={loadCaseSources}
+                onChange={applyCase}
+                options={caseSources.map((c) => ({
+                  value: `${c.case_type}:${c.id}`,
+                  label: `${c.code || ''} ${c.title || ''}${c.subject ? ' · ' + c.subject : ''}`,
+                }))} />
+            </Form.Item>
+          )}
 
           {currentTpl?.fields.map((f) => {
             const rule = currentTpl.field_rules?.[f.key] || {}
@@ -554,12 +557,12 @@ export default function Documents() {
             )}
             <Button icon={<FileSearchOutlined />} loading={checking} onClick={runCheck}>排版检查</Button>
             <Button icon={<CopyOutlined />} onClick={copyText}>复制全文</Button>
-            {detail.status !== '已定稿' && (user?.role === 'shenli' || user?.role === 'admin') && (
-              <Popconfirm title="确认定稿？定稿后不可修改" onConfirm={confirmDoc}>
-                <Button type="primary" icon={<CheckOutlined />}>审理确认定稿</Button>
+            {detail.status !== '已定稿' && (
+              <Popconfirm title="确认定稿？定稿后不可修改，确认人与时间会留痕" onConfirm={confirmDoc}>
+                <Button type="primary" icon={<CheckOutlined />}>确认定稿</Button>
               </Popconfirm>
             )}
-            {detail.status === '已定稿' ? <Tag color="green">已定稿</Tag> : <Tag color="gold">待审理确认</Tag>}
+            {detail.status === '已定稿' ? <Tag color="green">已定稿</Tag> : <Tag color="gold">待确认</Tag>}
           </Space>
         )}>
         {detail && (

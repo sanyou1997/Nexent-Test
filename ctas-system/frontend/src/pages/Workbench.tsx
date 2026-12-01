@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Button, Empty, Skeleton, Tag } from 'antd'
-import {
+import { BarChartOutlined,
   ReloadOutlined, RobotOutlined, RightOutlined, MessageOutlined, PlusOutlined, FileDoneOutlined, RedoOutlined,
   FileTextOutlined, FileImageOutlined, AudioOutlined, HistoryOutlined, DatabaseOutlined, BankOutlined,
   ExperimentOutlined, FileSearchOutlined, QuestionCircleOutlined, LockOutlined,
@@ -17,7 +17,7 @@ interface WB { role: string; dept_name: string; isolation: string; sections: Sec
 
 const SECTION_ICON: Record<string, React.ReactNode> = { trials: <FileDoneOutlined />, appeals: <RedoOutlined /> }
 const TOOL_ICON: Record<string, React.ReactNode> = {
-  transcripts: <AudioOutlined />, archives: <DatabaseOutlined />, documents: <FileTextOutlined />, bank: <BankOutlined />,
+  transcripts: <AudioOutlined />, documents: <FileTextOutlined />, bank: <BankOutlined />,
   supervise: <ExperimentOutlined />, 'historical-reports': <HistoryOutlined />,
 }
 /** 不留存数据、即用即走的工具（识别 / 校验 / 问答） */
@@ -70,7 +70,8 @@ export default function Workbench() {
         <div className="cx-page-actions">
           <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>刷新</Button>
           {can('agents') && <Button icon={<RobotOutlined />} onClick={() => nav('/agents')}>智能体中心</Button>}
-          {role !== 'admin' && can('trials') && <Button type="primary" icon={<PlusOutlined />} onClick={() => nav('/trials?create=1')}>新建审理</Button>}
+          {can('trial-dashboard') && <Button icon={<BarChartOutlined />} onClick={() => nav('/trial-dashboard')}>审理统计面板</Button>}
+          {!user?.trial_readonly && can('trials') && <Button type="primary" icon={<PlusOutlined />} onClick={() => nav('/trials?create=1')}>新建审理</Button>}
         </div>
       </div>
 

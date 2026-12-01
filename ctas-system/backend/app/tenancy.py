@@ -1,10 +1,11 @@
 """部门（租户）隔离 v3：工具化平台 + 部门间数据严格隔离。
 
 一、平台定位
-- 平台只提供工具类功能（材料识别、录音转写、档案数字化、文书起草与校验、资金流水分析、数据碰撞、法规问答、
+- 平台只提供工具类功能（材料识别、录音转写、文书起草与校验、资金流水分析、数据碰撞、法规问答、
   历史报告检索、智能体）与审理辅助系统（原 CTAS 审理辅助专项系统：审理台账、送审材料）。信访、线索、案件、
-  党风、巡察、预警督办、廉政档案等业务办理模块已下线（历史数据保留在库中，不再有任何入口）。
-- 部门：第一 / 第二 / 第三监督检查室、审查调查室；系统管理部门只放平台管理员。
+  党风、巡察、预警督办、廉政档案等业务办理模块和档案数字化已下线（历史数据保留在库中，不再有任何入口）。
+- 部门：第一 / 第二 / 第三监督检查室、审查调查室、案件审理室；系统管理部门放平台管理员与委领导账号。
+- 审理辅助（统计面板、审理台账、送审材料、申诉复查、数据管理）只归案件审理室办理；委领导与平台管理员只读查看。
 
 二、隔离规则（部门 = 隔离单位）
 - 每个部门只看得到本部门上传的数据，以及由这些数据产生的过程与结果数据（识别文本、转写稿、抽取字段、
@@ -12,6 +13,9 @@
 - 平台共享内容（法规库、平台文书模板、平台校验规则与白名单、平台报告语料）各部门只读，由平台管理员维护；
   部门自己新建的模板、规则、报告只对本部门可见。
 - 平台管理员只做平台管理：看不到各部门的数据（管理员自己的数据归系统管理部门），审计页面看全量审计记录。
+- 唯一的例外是审理数据：委领导（leader）与平台管理员（admin）可只读查看案件审理室的审理事项、送审材料、申诉与
+  审理文书（Scope.trial_depts）。只读由三层保证：接口按请求方法拦截、批量写的过滤条件不放宽、flush 前再校验。
+  智能体凭证（MCP ticket）不带这一范围，查看账号也不开放 AI 协审，审理内容不会进入平台租户。
 
 三、实现
 - 过滤在 ORM 层统一施加（do_orm_execute + with_loader_criteria），覆盖 query / get / count / 批量 update / delete；
@@ -20,7 +24,8 @@
 - 需要跨部门的系统操作显式加 execution_options(tenancy_bypass=True)（仅平台管理员页面的统计 / 审计）。
 - 接口按模块把关（check_api_access）：部门未开通的模块，接口直接 403。
 - 智能体经 MCP 取数：平台在每轮对话里附带短时效的部门数据凭证（issue_ticket），MCP 工具凭凭证限定到
-  发起人所在部门；没有凭证只能查平台共享的法规库。
+  发起人所在部门；没有凭证只能查平台共享的法规库。平台管理员的凭证绑定系统管理部门（只见平台共享内容与
+  系统管理部门自己的数据）。
 """
 from __future__ import annotations
 
@@ -28,10 +33,12 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 
 from fastapi import HTTPException
 from sqlalchemy import event, inspect as sa_inspect, or_
@@ -45,6 +52,7 @@ from app.models import (
     ReportFinding, ReportReference, SharedReadOnly, Trial, TrialMaterial, User, VerifyRule,
 )
 
+log = logging.getLogger("ctas.tenancy")
 SCOPE_KEY = "ctas.scope"
 BYPASS = {"tenancy_bypass": True}
 
@@ -52,11 +60,12 @@ BYPASS = {"tenancy_bypass": True}
 # kind：base 始终可用 / ctas 审理辅助系统 / tool 工具 / knowledge 知识与智能 / system 仅平台管理员
 MODULES: list[dict] = [
     {"key": "workbench", "label": "我的工作台", "group": "工作台", "kind": "base"},
+    {"key": "trial-dashboard", "label": "审理统计面板", "group": "审理辅助", "kind": "ctas"},
     {"key": "trials", "label": "审理台账", "group": "审理辅助", "kind": "ctas"},
     {"key": "ctas-materials", "label": "送审材料", "group": "审理辅助", "kind": "ctas"},
+    {"key": "trial-data", "label": "审理数据管理", "group": "审理辅助", "kind": "ctas"},
     {"key": "ocr", "label": "材料识别", "group": "材料处理", "kind": "tool"},
     {"key": "transcripts", "label": "录音转写", "group": "材料处理", "kind": "tool"},
-    {"key": "archives", "label": "档案数字化", "group": "材料处理", "kind": "tool"},
     {"key": "documents", "label": "文书起草", "group": "文书工具", "kind": "tool"},
     {"key": "verify", "label": "文书校验", "group": "文书工具", "kind": "tool"},
     {"key": "bank", "label": "资金流水分析", "group": "数据分析", "kind": "tool"},
@@ -74,16 +83,20 @@ MODULES: list[dict] = [
 MODULE_LABEL = {m["key"]: m["label"] for m in MODULES}
 ASSIGNABLE = [m["key"] for m in MODULES if m["kind"] in ("ctas", "tool", "knowledge")]
 ALWAYS = frozenset(m["key"] for m in MODULES if m["kind"] == "base")
+TRIAL_MODULES = frozenset(m["key"] for m in MODULES if m["kind"] == "ctas")
+# 委领导账号可用的模块：审理辅助（只读）+ 知识与智能
+LEADER_MODULES = frozenset(ALWAYS | TRIAL_MODULES | {"agents", "qa", "regulations", "historical-reports"})
 KIND_LABEL = {"ctas": "审理辅助", "tool": "工具", "knowledge": "知识与智能"}
 
 # 接口前缀 → 可访问该接口的模块（具备任一即可）。未列出的为公共服务（识别、文书、法规、智能体对话等），
 # 其数据仍受行级隔离约束。
 API_MODULES: dict[str, set[str]] = {
+    "trial-dashboard": {"trial-dashboard"},
+    "trial-data": {"trial-data"},
     "trials": {"trials", "ctas-materials"},
     "trial-materials": {"ctas-materials", "trials"},
     "appeals": {"trials"},
     "transcripts": {"transcripts"},
-    "archives": {"archives"},
     "verify": {"verify", "documents"},
     "bank": {"bank"},
     "supervise": {"supervise"},
@@ -93,11 +106,15 @@ API_MODULES: dict[str, set[str]] = {
     "historical-reports": {"historical-reports", "trials"},
 }
 ADMIN_ONLY_APIS = {"audit"}
+# 审理数据接口：查看账号（委领导、平台管理员）只能读；列出的 POST 只做核对计算，不改数据
+TRIAL_APIS = {"trials", "trial-materials", "appeals", "trial-data", "trial-dashboard"}
+TRIAL_READ_POSTS = {"/api/trial-materials/completeness"}
+TRIAL_READONLY_MSG = "当前账号对审理数据只有查看权限；办理请使用案件审理室账号"
 
 # 默认部门（首次启动 / 布局迁移时建立；之后由平台管理员在「部门与权限」中维护）
 DEFAULT_DEPTS = [
     {"code": "SYS", "name": "系统管理部门", "sort": 0, "is_system": True,
-     "description": "平台管理员所在部门：维护账号、部门、法规库与平台共享模板；看不到各部门的数据。"},
+     "description": "平台管理员与委领导账号所在部门：维护账号、部门、法规库与平台共享模板；只读查看审理数据，看不到其他部门的数据。"},
     {"code": "JC1", "name": "第一监督检查室", "sort": 10,
      "description": "只看得到本室上传的材料及其识别、分析、生成结果。"},
     {"code": "JC2", "name": "第二监督检查室", "sort": 20,
@@ -106,17 +123,23 @@ DEFAULT_DEPTS = [
      "description": "只看得到本室上传的材料及其识别、分析、生成结果。"},
     {"code": "SC", "name": "审查调查室", "sort": 40,
      "description": "只看得到本室上传的材料及其识别、分析、生成结果。"},
+    {"code": "AJSL", "name": "案件审理室", "sort": 50,
+     "description": "办理审理辅助（统计面板、台账、送审材料、申诉复查、数据管理）；委领导与平台管理员只读查看本室审理数据。"},
 ]
+TRIAL_DEPT = "AJSL"                   # 审理数据归属部门
 NAMES = {d["code"]: d["name"] for d in DEFAULT_DEPTS}
 DEMO_DEPT = "SC"                      # 演示数据（示范案件、演示数据集等）归属部门
 LEGACY_MERGE = {"XF": "SC", "SL": "SC"}   # v2 部门撤销：账号与数据并入
 LEGACY_ROLES = ("xinfang", "banan", "shenli")
+VIEWER_ROLES = ("admin", "leader")    # 可只读查看审理数据的角色
 # v2 默认的部门说明（描述的是数据范围 / 移交）：升级时若未被改过，换成 v3 说明
 LEGACY_DESCRIPTIONS = {
     "SYS": "平台管理员所在部门；平台管理员不受部门数据范围限制。",
     "SC": "线索处置、审查调查、监督预警；移送审理后可跟踪审理进度。",
 }
 LAYOUT_KEY, LAYOUT = "dept_layout", "v3-tools"
+TRIAL_OFFICE_KEY, TRIAL_OFFICE = "trial_office", "v1"    # 审理辅助收归案件审理室（一次性迁移）
+OLD_SYS_DESCRIPTION = "平台管理员所在部门：维护账号、部门、法规库与平台共享模板；看不到各部门的数据。"
 
 # 子表随父记录归属（新建时与回填共用）
 INHERIT = {
@@ -131,6 +154,8 @@ INHERIT = {
 
 PRIVATE = (DeptOwned, DeptGrantable)            # 只对本部门可见
 OWNED_ANY = (DeptOwned, DeptGrantable, DeptOwnedOrShared)
+# 查看账号（委领导、平台管理员）可跨部门只读的表；审理文书按审理事项逐份取（linked_document），不整表放开
+TRIAL_READ = (Trial, TrialMaterial, Appeal, Case)
 SHARED_MSG = "平台共享内容只读（由平台管理员维护）；如需调整，可复制为本部门内容后修改"
 
 
@@ -152,6 +177,7 @@ class Scope:
     modules: frozenset[str] | None        # None = 全部模块（平台管理员）
     label: str = ""
     admin: bool = False                   # 平台管理员：可维护平台共享内容，但看不到各部门数据
+    trial_depts: frozenset[int] = frozenset()   # 可只读查看其审理数据的部门（委领导、平台管理员）
 
     def has_module(self, key: str) -> bool:
         return self.modules is None or key in self.modules
@@ -162,8 +188,12 @@ def dept_modules(dept: Department) -> frozenset[str]:
 
 
 def build_scope(db: Session, user: User) -> Scope:
-    if user.role == "admin":
-        return Scope(user.id, user.dept_id, None, "平台管理员", admin=True)
+    if user.role in VIEWER_ROLES:
+        tid = dept_id_by_code(db, TRIAL_DEPT)
+        view = frozenset([tid]) if tid else frozenset()
+        if user.role == "admin":
+            return Scope(user.id, user.dept_id, None, "平台管理员", admin=True, trial_depts=view)
+        return Scope(user.id, user.dept_id, LEADER_MODULES, "委领导", trial_depts=view)
     dept = db.get(Department, user.dept_id) if user.dept_id else None
     if not dept:   # 未分配部门：只有工作台，看不到任何部门数据
         return Scope(user.id, None, ALWAYS, "未分配部门")
@@ -183,8 +213,8 @@ def current_scope(db: Session) -> Scope | None:
     return db.info.get(SCOPE_KEY)
 
 
-def check_api_access(path: str, user: User, scope: Scope) -> None:
-    """接口级模块把关：路径 /api/<段>/...，段在 API_MODULES 中则须开通其一。"""
+def check_api_access(path: str, user: User, scope: Scope, method: str = "GET") -> None:
+    """接口级模块把关：路径 /api/<段>/...，段在 API_MODULES 中则须开通其一；审理数据对查看账号只读。"""
     parts = path.split("/")
     if len(parts) < 3 or parts[1] != "api":
         return
@@ -195,12 +225,32 @@ def check_api_access(path: str, user: User, scope: Scope) -> None:
     if need and scope.modules is not None and not (need & scope.modules):
         names = "、".join(MODULE_LABEL.get(k, k) for k in sorted(need))
         raise HTTPException(403, f"本部门未开通相关功能模块（{names}），请联系管理员")
+    if (seg in TRIAL_APIS and scope.trial_depts and method.upper() not in ("GET", "HEAD", "OPTIONS")
+            and path.rstrip("/") not in TRIAL_READ_POSTS):
+        raise HTTPException(403, TRIAL_READONLY_MSG)
 
 
 # ============================ ORM 钩子 ============================
 
+@lru_cache(maxsize=64)
+def _viewer_criteria(did: int, trial_depts: frozenset[int]) -> tuple:
+    """查看账号的读条件：审理表放宽到案件审理室，其余表与普通账号相同（逐表声明，不与 mixin 条件叠加）。"""
+    opts = []
+    for cls in owned_classes():
+        if cls in TRIAL_READ:
+            crit = cls.dept_id.in_(sorted({did, *trial_depts}))
+        elif issubclass(cls, DeptOwnedOrShared):
+            crit = or_(cls.dept_id.is_(None), cls.dept_id == did)
+        else:
+            crit = cls.dept_id == did
+        opts.append(with_loader_criteria(cls, crit, include_aliases=True))
+    return tuple(opts)
+
+
 def _criteria(scope: Scope, write: bool):
     did = scope.dept_id if scope.dept_id is not None else -1    # 无部门：私有数据一条都不匹配
+    if scope.trial_depts and not write:
+        return list(_viewer_criteria(did, scope.trial_depts))
     shared_ok = not write or scope.admin                        # 共享行：读都可见，批量写仅管理员
     opts = [
         with_loader_criteria(DeptOwned, lambda cls: cls.dept_id == did, include_aliases=True),
@@ -269,7 +319,16 @@ def _on_before_flush(session: Session, _ctx, _instances) -> None:
             if (scope is not None and obj.dept_id is not None and obj.dept_id != scope.dept_id
                     and not scope.admin):
                 raise HTTPException(403, "不能为其他部门创建数据")
-    if scope is None or scope.admin:
+            if scope is not None and scope.trial_depts and isinstance(obj, TRIAL_READ):
+                raise HTTPException(403, TRIAL_READONLY_MSG)
+    if scope is None:
+        return
+    if scope.trial_depts:      # 查看账号：审理数据不可改（含平台管理员）
+        for obj in list(session.dirty) + list(session.deleted):
+            if isinstance(obj, (*TRIAL_READ, Document, DocumentVersion)) and _orig_dept(obj) in scope.trial_depts and (
+                    obj in session.deleted or session.is_modified(obj, include_collections=False)):
+                raise HTTPException(403, TRIAL_READONLY_MSG)
+    if scope.admin:
         return
     for obj in list(session.dirty) + list(session.deleted):
         deleted = obj in session.deleted
@@ -290,11 +349,38 @@ def install(session_factory) -> None:
     event.listen(session_factory, "before_flush", _on_before_flush)
 
 
+def is_viewer(db: Session) -> bool:
+    """当前请求是否为审理数据查看账号（委领导、平台管理员）。"""
+    s = current_scope(db)
+    return bool(s and s.trial_depts)
+
+
+def linked_document(db: Session, doc_id: int | None) -> Document | None:
+    """审理事项 / 申诉上挂的文书。调用方须先按范围取到该事项；查看账号凭事项读文书，普通账号仍受部门隔离。"""
+    if not doc_id:
+        return None
+    return db.get(Document, doc_id, execution_options=BYPASS if is_viewer(db) else {})
+
+
+def trial_logs(db: Session, resource_type: str, resource_id: int):
+    """某审理事项 / 申诉的流程轨迹查询（同上：先取到事项再查轨迹）。"""
+    q = db.query(AuditLog).filter(AuditLog.resource_type == resource_type,
+                                  AuditLog.resource_id == str(resource_id))
+    if is_viewer(db):
+        q = q.filter(AuditLog.dept_id.in_(current_scope(db).trial_depts)).execution_options(**BYPASS)
+    return q.order_by(AuditLog.id.asc())
+
+
 def dept_name(db: Session, dept_id: int | None) -> str:
     if not dept_id:
         return ""
     d = db.get(Department, dept_id)
     return d.name if d else ""
+
+
+def is_system_dept(db: Session, dept_id: int | None) -> bool:
+    d = db.get(Department, dept_id) if dept_id else None
+    return bool(d and d.is_system)
 
 
 def dept_id_by_code(db: Session, code: str) -> int | None:
@@ -330,7 +416,8 @@ def issue_ticket(user_id: int | None, dept_id: int | None, ttl: int = TICKET_TTL
 
 
 def scope_for_ticket(db: Session, ticket: str) -> Scope | None:
-    """校验凭证并返回对应部门的范围；凭证无效 / 过期 / 部门停用返回 None。"""
+    """校验凭证并返回对应部门的范围；凭证无效 / 过期 / 部门停用返回 None。
+    系统管理部门的凭证（平台管理员）按普通部门限定，不带管理员权限。"""
     try:
         prefix, body, sig = (ticket or "").strip().split(".")
         if prefix != TICKET_PREFIX:
@@ -344,7 +431,7 @@ def scope_for_ticket(db: Session, ticket: str) -> Scope | None:
     except Exception:
         return None
     d = db.get(Department, int(data["d"]))
-    if not d or not d.enabled or d.is_system:
+    if not d or not d.enabled:
         return None
     return Scope(data.get("u"), d.id, dept_modules(d), d.name)
 
@@ -381,6 +468,13 @@ def scope_for_mcp_token(db: Session, token: str) -> Scope | None:
 
 # ============================ 启动：部门布局、账号、数据归属 ============================
 
+def default_modules(code: str) -> list[str]:
+    """部门默认开通的模块：审理辅助只给案件审理室（系统管理部门的清单不限制管理员）。"""
+    if code in (TRIAL_DEPT, "SYS"):
+        return list(ASSIGNABLE)
+    return [m for m in ASSIGNABLE if m not in TRIAL_MODULES]
+
+
 def _ensure_depts(db: Session) -> tuple[dict[str, int], int]:
     have = {d.code: d for d in db.query(Department).all()}
     added = 0
@@ -389,7 +483,7 @@ def _ensure_depts(db: Session) -> tuple[dict[str, int], int]:
         if d is None:
             d = Department(code=spec["code"], name=spec["name"], description=spec["description"],
                            sort=spec["sort"], is_system=spec.get("is_system", False), data_scope="self",
-                           modules=list(ASSIGNABLE), scope_dept_ids=[], enabled=True)
+                           modules=default_modules(spec["code"]), scope_dept_ids=[], enabled=True)
             hit = db.query(Department).filter(Department.name == spec["name"]).first()
             if hit is not None:      # 同名部门已存在（编码不同）：沿用它
                 hit.code = spec["code"]
@@ -400,6 +494,85 @@ def _ensure_depts(db: Session) -> tuple[dict[str, int], int]:
             db.flush()
             have[spec["code"]] = d
     return {c: d.id for c, d in have.items()}, added
+
+
+def _migrate_trial_office(db: Session, by_code: dict[str, int]) -> dict:
+    """一次性：审理辅助收归案件审理室。其他业务部门关闭审理模块；已有审理事项及其送审材料、申诉、审理文书、
+    关联案件与流程轨迹移交案件审理室（origin_dept_id 记原部门）；旧的审理室账号一并归回。"""
+    from app import audit
+    did = by_code[TRIAL_DEPT]
+    info: dict = {"moved": {}, "from": {}}
+    names = {d.id: d.name for d in db.query(Department).all()}
+    codes = {d.id: d.code for d in db.query(Department).all()}
+    taken = {c for (c,) in db.query(Appeal.code).filter(Appeal.dept_id == did).execution_options(**BYPASS).all()}
+    for d in db.query(Department).all():
+        if d.id == did:
+            d.modules = [m for m in ASSIGNABLE if m in set(d.modules or []) | TRIAL_MODULES] or list(ASSIGNABLE)
+        elif not d.is_system:
+            d.modules = [m for m in (d.modules or []) if m not in TRIAL_MODULES]
+        elif d.description == OLD_SYS_DESCRIPTION:
+            d.description = next(x["description"] for x in DEFAULT_DEPTS if x["code"] == "SYS")
+    sc = by_code.get("SC")
+    for u in db.query(User).filter(User.username == "shenli", User.role == "staff", User.dept_id == sc).all():
+        u.dept_id = did
+        info["account"] = u.username
+
+    def move(cls, cond, origin=True) -> list[int]:
+        rows = (db.query(cls).filter(cls.dept_id.isnot(None), cls.dept_id != did, cond)
+                .execution_options(**BYPASS).all())
+        for r in rows:
+            key = names.get(r.dept_id, str(r.dept_id))
+            if cls is Trial:
+                info["from"][key] = info["from"].get(key, 0) + 1
+            if cls is Appeal:      # 申诉编号原来只在部门内唯一：合到一起撞号的，加原部门编码后缀
+                if r.code in taken:
+                    r.code = f"{r.code}-{codes.get(r.dept_id, r.dept_id)}"[:30]
+                taken.add(r.code)
+            if origin and r.origin_dept_id is None:
+                r.origin_dept_id = r.dept_id
+            r.dept_id = did
+        if rows:
+            info["moved"][cls.__tablename__] = len(rows)
+        return [r.id for r in rows]
+
+    always = Trial.id.isnot(None)
+    move(Trial, always)
+    move(TrialMaterial, TrialMaterial.id.isnot(None))
+    move(Appeal, Appeal.id.isnot(None))
+    db.flush()
+    trials = db.query(Trial).execution_options(**BYPASS).all()
+    appeals = db.query(Appeal).execution_options(**BYPASS).all()
+    mats = db.query(TrialMaterial.id).execution_options(**BYPASS).all()
+    tids, aids = {t.id for t in trials}, {a.id for a in appeals}
+    case_ids = {x.case_id for x in (*trials, *appeals) if x.case_id}
+    doc_ids = {d for t in trials for d in (t.report_doc_id, t.decision_doc_id) if d}
+    doc_ids |= {a.decision_doc_id for a in appeals if a.decision_doc_id}
+    res = {"trial": {str(i) for i in tids}, "appeal": {str(i) for i in aids},
+           "trial_material": {str(m.id) for m in mats}}
+    logs = (db.query(AuditLog).filter(AuditLog.resource_type.in_(list(res))).execution_options(**BYPASS).all())
+    n = 0
+    for lg in logs:
+        if lg.resource_id not in res[lg.resource_type]:
+            continue
+        # 历次生成的审理报告、决定书、执行报告也在轨迹里留有文书号
+        doc = (lg.detail or {}).get("doc_id") if isinstance(lg.detail, dict) else None
+        if isinstance(doc, int):
+            doc_ids.add(doc)
+        if lg.dept_id is not None and lg.dept_id != did:
+            lg.dept_id = did
+            n += 1
+    if n:
+        info["moved"]["audit_logs"] = n
+    if doc_ids:
+        move(Document, Document.id.in_(doc_ids))
+        move(DocumentVersion, DocumentVersion.document_id.in_(doc_ids), origin=False)
+    if case_ids:
+        move(Case, Case.id.in_(case_ids), origin=False)
+    db.flush()
+    if info["moved"] or info.get("account"):
+        audit.write_log(db, None, "system", action="trial_office_migrate", resource_type="department",
+                        resource_id=did, detail={k: v for k, v in info.items() if v})
+    return {k: v for k, v in info.items() if v}
 
 
 def _ensure_accounts(db: Session, by_code: dict[str, int]) -> int:
@@ -439,7 +612,7 @@ def _migrate_layout(db: Session, by_code: dict[str, int]) -> dict:
     # 2) 不再有跨部门数据范围与移交授权
     info["grants_dropped"] = db.query(DataGrant).delete(synchronize_session=False)
     for d in db.query(Department).all():   # 业务模块下线后，各部门默认开通全部工具与审理辅助
-        d.data_scope, d.scope_dept_ids, d.modules = "self", [], list(ASSIGNABLE)
+        d.data_scope, d.scope_dept_ids, d.modules = "self", [], default_modules(d.code)
         if LEGACY_DESCRIPTIONS.get(d.code) == (d.description or ""):
             d.description = next(x["description"] for x in DEFAULT_DEPTS if x["code"] == d.code)
     # 3) 岗位：旧版信访岗 / 办案岗 / 审理岗统一为业务人员
@@ -495,6 +668,15 @@ def bootstrap(db: Session) -> dict:
     for u in db.query(User).filter(User.role == "admin", User.dept_id.is_(None)).all():
         u.dept_id = by_code["SYS"]
     db.commit()
+    if db.get(PlatformMeta, TRIAL_OFFICE_KEY) is None:
+        try:      # 移交失败整体回滚、不打标记（下次启动重试），不影响平台启动
+            info["trial_office"] = _migrate_trial_office(db, by_code)
+            db.add(PlatformMeta(key=TRIAL_OFFICE_KEY, value=TRIAL_OFFICE, updated_at=datetime.utcnow()))
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            log.exception("trial office migration failed")
+            info["trial_office_error"] = f"{type(e).__name__}: {str(e)[:200]}"
     return {k: v for k, v in info.items() if v}
 
 

@@ -12,6 +12,7 @@ import {
 import { api, errMsg } from '../api/client'
 import { useRealtimeASR } from '../hooks/useRealtimeASR'
 import PageHeader from '../components/PageHeader'
+import ToolAssistant, { AssistantDock } from '../components/nexent/ToolAssistant'
 
 interface Segment { start: number; end: number; text: string; ts: string; speaker?: number }
 interface Rec {
@@ -79,6 +80,8 @@ export default function Transcripts() {
     const names = detail?.speaker_names || {}
     return names[idx] || `说话人${String.fromCharCode(65 + idx)}`
   }
+  const [health, setHealth] = useState<{ ok: boolean; engine: string; message: string } | null>(null)
+  useEffect(() => { api.get('/transcripts/health').then(({ data }) => setHealth(data)).catch(() => setHealth(null)) }, [])
   const mediaRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const timerRef = useRef<number | null>(null)
@@ -282,7 +285,12 @@ export default function Transcripts() {
   ]
 
   return (
+    <AssistantDock scene="asr_assist" prompts={['有哪些录音转写稿？', '把最近一份录音整理成纪要：要点、议定事项、待办',
+        '梳理最近一份谈话的时间线，列出前后说法不一致的地方，注明时间戳']}>
     <>
+      {health && !health.ok && (
+        <Alert type="error" showIcon style={{ marginBottom: 12 }} message="语音识别服务暂不可用" description={health.message} />
+      )}
       <PageHeader
         icon={<AudioOutlined />}
         title="语音转录"
@@ -367,7 +375,7 @@ export default function Transcripts() {
         }}>
           {live.segments.length === 0 && (
             <Typography.Text type="secondary">
-              点击「开始录音」后正常说话；系统在您停顿时自动将刚才的话转成文字（首次识别需加载本地模型，约 30 秒）。
+              点击「开始录音」后正常说话；系统在您停顿时自动将刚才的话转成文字。
             </Typography.Text>
           )}
           {live.segments.map((s, i) => (
@@ -379,7 +387,7 @@ export default function Transcripts() {
           {live.busy && <div style={{ color: '#94a3b8', padding: 6 }}><LoadingOutlined /> 识别中…</div>}
         </div>
         <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8 }}>
-          实时转录基于本地 faster-whisper 模型，全程离线，音频不出本机。识别结果仅供辅助，重要内容请人工校对。
+          实时转录使用内网的语音识别服务，音频不外传。识别结果仅供辅助，重要内容请人工校对。
         </Typography.Paragraph>
       </Modal>
 
@@ -387,6 +395,11 @@ export default function Transcripts() {
         onClose={() => setDetail(null)}
         extra={detail && (
           <Space>
+            {detail.status === '完成' && (
+              <ToolAssistant scene="asr_assist" buttonText="录音转写助手"
+                subject={{ kind: 'transcript', id: detail.id, title: detail.filename }}
+                prompts={['整理成谈话纪要：要点、时间线、待核实问题', '找出前后说法不一致的地方，注明时间戳', '列出提到的人员、单位、金额和时间']} />
+            )}
             <Button icon={<DownloadOutlined />} onClick={exportTxt}>导出 TXT</Button>
             <Button type="primary" onClick={save}>保存校对</Button>
           </Space>
@@ -570,5 +583,6 @@ export default function Transcripts() {
         )}
       </Drawer>
     </>
+    </AssistantDock>
   )
 }

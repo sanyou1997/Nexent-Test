@@ -17,7 +17,7 @@ import io
 
 from PIL import Image
 
-from app.routers.ocr import ocr_image_structured, _ENGINE_LABEL
+from app.routers.ocr import ocr_image_detail, _ENGINE_LABEL
 
 
 def _pil_to_bytes(pil: Image.Image) -> bytes:
@@ -143,7 +143,8 @@ def extract_pdf(pdf_bytes: bytes, filename: str = "doc.pdf",
     # 扫描版 PDF 可整份交 Nexent · MinerU 解析（系统管理 → 识别服务）；失败时回到逐页 OCR
     from app import recognizer
     rcfg = recognizer.effective()
-    mineru_pages: list[str] | None = None
+    mineru_pages: list[list[dict]] | None = None
+    page_engine = ""
     if rcfg["ocr"]["pdf_mode"] == "mineru":
         try:
             scanned = 0
@@ -155,7 +156,7 @@ def extract_pdf(pdf_bytes: bytes, filename: str = "doc.pdf",
                 finally:
                     _tp.close()
             if scanned:
-                mineru_pages = recognizer.mineru_pdf_pages(pdf_bytes, n, rcfg)
+                mineru_pages = recognizer.mineru_pdf_blocks(pdf_bytes, n, rcfg)
         except Exception:  # MinerU 不可用：回到逐页 OCR
             mineru_pages = None
     pages_out: list[dict] = []
@@ -199,10 +200,11 @@ def extract_pdf(pdf_bytes: bytes, filename: str = "doc.pdf",
                     pil = page.render(scale=scale).to_pil()
                     w, h = pil.size
                     if mineru_pages is not None:
-                        boxes = []
-                        text = mineru_pages[i] if i < len(mineru_pages) else ""
+                        blocks = mineru_pages[i] if i < len(mineru_pages) else []
+                        boxes = recognizer.scale_blocks([b for b in blocks if b.get("bbox")], w, h)
+                        text = "\n".join(b["text"] for b in blocks)
                     else:
-                        boxes = ocr_image_structured(_pil_to_bytes(pil))
+                        boxes, page_engine, _ = ocr_image_detail(_pil_to_bytes(pil))
                         text = "\n".join(b["text"] for b in boxes)
                     page_image = _pil_to_data_url(pil) if return_images else None
                     pages_out.append({"page": i + 1, "text": text,
@@ -217,7 +219,7 @@ def extract_pdf(pdf_bytes: bytes, filename: str = "doc.pdf",
         pdf.close()
 
     scan_label = (f"Nexent · MinerU（{rcfg['ocr']['urls']['mineru']}）" if mineru_pages is not None
-                  else (recognizer.ocr_label(rcfg) if rcfg["ocr"]["provider"] != "builtin" else _ENGINE_LABEL))
+                  else (page_engine or (recognizer.ocr_label(rcfg) if rcfg["ocr"]["provider"] != "builtin" else _ENGINE_LABEL)))
     if ocr_pages == 0:
         engine = "pypdfium2 文本抽取（本机·离线）"
     elif text_pages == 0:

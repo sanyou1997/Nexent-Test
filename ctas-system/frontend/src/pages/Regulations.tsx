@@ -8,6 +8,9 @@ import KbSyncBar, { KbSync } from '../components/KbSyncBar'
 
 const CATEGORIES = ['中央党内法规', '国家法律法规', '纪检监察法规制度', '业务工作规范', '其他']
 
+/** 非「现行有效」的状态在清单上直接标出来 */
+const STATUS_TAG: Record<string, string> = { 业务指引: 'cyan', 待核对: 'gold', 参考资料: 'default', 未核实: 'default', 历史文本: 'red', 已废止: 'red' }
+
 interface Reg {
   id: number; title: string; version: string; effective_date: string
   status: string; source: string; article_count: number; is_official?: boolean; category: string
@@ -40,6 +43,16 @@ export default function Regulations() {
     loadKb()  // 新增 / 修改法规后，联动状态随之变为「待同步」
   }
   useEffect(() => { loadRegs() }, [cat])
+  /** 现行有效、业务指引、待核对、参考资料进入法规问答与 Nexent 知识库（后三种带标注；知识库需同步后生效），其余只在法规库可查 */
+  const setStatus = (r: Reg, status: string) => {
+    const on = ['现行有效', '业务指引', '待核对', '参考资料'].includes(status)
+    Modal.confirm({
+      title: `把《${r.title.replace(/[《》]/g, '')}》改为「${status}」？`,
+      content: on ? '改后进入法规问答；同步后进入 Nexent 知识库。业务指引、待核对、参考资料会带标注，提示不作定性依据或须核对原件。' : '改后不再用于法规问答；同步后从 Nexent 知识库移除。',
+      onOk: () => api.put(`/regulations/${r.id}/status`, { status }).then(() => { message.success('已更新'); loadRegs() })
+        .catch((e) => message.error(errMsg(e))),
+    })
+  }
 
   const loadArticles = async () => {
     setLoading(true)
@@ -160,6 +173,7 @@ export default function Regulations() {
             <Tag.CheckableTag key={r.id} checked={regId === r.id} onChange={() => setRegId(r.id)}
               style={{ border: r.is_official ? '1px solid #b7d0ff' : undefined }}>
               {r.is_official && <Tag color="blue" style={{ marginRight: 4, lineHeight: '16px' }}>正式</Tag>}
+              {STATUS_TAG[r.status] && <Tag color={STATUS_TAG[r.status]} style={{ marginRight: 4, lineHeight: '16px' }}>{r.status}</Tag>}
               {r.title}（{r.article_count} 条）
               {kb?.configured && kbStatus[r.id] && kbStatus[r.id] !== 'synced' && (
                 <span style={{ marginLeft: 4, color: '#b45309', fontSize: 11 }}>· 待同步</span>
@@ -175,7 +189,10 @@ export default function Regulations() {
               { key: '3', label: '施行日期', children: cur.effective_date || '—' },
               { key: '4', label: '文档性质', children: cur.is_official
                 ? <Tag color="blue">正式文档（只读）</Tag> : <Tag>业务资料</Tag> },
-              { key: '5', label: '状态', children: cur.status || '—' },
+              { key: '5', label: '状态', children: user?.role === 'admin' ? (
+                <Select size="small" style={{ width: 130 }} value={cur.status} onChange={(v) => setStatus(cur, v)}
+                  options={['现行有效', '业务指引', '待核对', '参考资料', '未核实', '历史文本', '已废止'].map((x) => ({ label: x, value: x }))} />
+              ) : <>{cur.status || '—'}</> },
               { key: '6', label: '来源', span: 3, children: cur.source || '—' },
             ]} />
         )}

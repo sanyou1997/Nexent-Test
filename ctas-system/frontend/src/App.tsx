@@ -4,6 +4,8 @@ import { AuthProvider, useAuth } from './auth'
 import Login from './pages/Login'
 import QA from './pages/QA'
 import Trials from './pages/Trials'
+import TrialDashboard from './pages/TrialDashboard'
+import TrialData from './pages/TrialData'
 import Documents from './pages/Documents'
 import Regulations from './pages/Regulations'
 import Audit from './pages/Audit'
@@ -13,7 +15,6 @@ import Bank from './pages/Bank'
 import Verify from './pages/Verify'
 import Ocr from './pages/Ocr'
 import Supervise from './pages/Supervise'
-import Archives from './pages/Archives'
 import CtasMaterials from './pages/CtasMaterials'
 import HistoricalReports from './pages/HistoricalReports'
 import AgentCenter from './pages/AgentCenter'
@@ -47,12 +48,13 @@ function RequireModule({ mod, children }: { mod: string; children: React.ReactNo
 const ROUTES: [string, React.ReactNode][] = [
   ['workbench', <Workbench />],
   // 审理辅助
+  ['trial-dashboard', <TrialDashboard />],
   ['trials', <Trials />],
   ['ctas-materials', <CtasMaterials />],
+  ['trial-data', <TrialData />],
   // 材料处理
   ['ocr', <Ocr />],
   ['transcripts', <Transcripts />],
-  ['archives', <Archives />],
   // 文书工具
   ['documents', <Documents />],
   ['verify', <Verify />],
@@ -75,7 +77,7 @@ const ROUTES: [string, React.ReactNode][] = [
 /** 已下线的业务办理模块与旧地址：统一回到工作台 */
 const REDIRECTS: [string, string][] = [
   ['dashboard', '/workbench'],
-  ['ctas-dashboard', '/workbench'],
+  ['ctas-dashboard', '/trial-dashboard'],
   ['screen', '/workbench'],
   ['assistant', '/agents'],
   ['education', '/agents'],
@@ -87,6 +89,7 @@ const REDIRECTS: [string, string][] = [
   ['alerts', '/supervise'],
   ['integrity', '/workbench'],
   ['data-intake', '/workbench'],
+  ['archives', '/ocr'],
 ]
 
 export default function App() {

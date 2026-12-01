@@ -38,6 +38,7 @@ _lock = threading.Lock()
 
 OCR_PROVIDERS = {
     "umi_ocr": "Nexent · Umi-OCR",
+    "mineru": "Nexent · MinerU",
     "paddle_ocr": "Nexent · PaddleOCR 通用 OCR",
     "paddle_layout": "Nexent · PP-StructureV3 版面解析",
 }
@@ -245,7 +246,47 @@ def effective() -> dict:
             cfg[part]["from"] = "nexent"
         else:
             cfg[part]["from"] = "manual" if cfg[part]["source"] == "manual" else "manual_fallback"
+    # 图片默认用 Umi-OCR（有逐行坐标）；现场没有部署 Umi-OCR、扫描 PDF 又交给 MinerU 的，图片也直接用 MinerU
+    o = cfg["ocr"]
+    if o["provider"] == "umi_ocr" and o["pdf_mode"] == "mineru" and o["urls"].get("mineru") and not _reachable(o["urls"]["umi_ocr"]):
+        o["provider"], o["auto"] = "mineru", True
     return cfg
+
+
+_reach: dict[str, tuple[float, Exception | None]] = {}
+_reach_busy: set[str] = set()
+_REACH_TTL = 60.0
+
+
+def _probe(url: str, timeout: float = 3.0) -> Exception | None:
+    """只测 TCP 能否连上，不上传任何内容；连不上时返回对应的连接异常。"""
+    import socket
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    try:
+        with socket.create_connection((u.hostname or "", u.port or (443 if u.scheme == "https" else 80)), timeout=timeout):
+            return None
+    except OSError as e:
+        return httpx.ConnectTimeout(str(e)) if isinstance(e, TimeoutError) else httpx.ConnectError(str(e))
+
+
+def _refresh_reach(url: str) -> None:
+    try:
+        _reach[url] = (time.monotonic(), _probe(url))
+    finally:
+        _reach_busy.discard(url)
+
+
+def _reachable(url: str) -> bool:
+    """地址能否连上（缓存 60 秒）。过期后先用旧结果、后台刷新：离线环境解析不存在的主机名要等十来秒，不让请求等它。"""
+    hit = _reach.get(url)
+    if hit is None:
+        _refresh_reach(url)
+        hit = _reach[url]
+    elif time.monotonic() - hit[0] > _REACH_TTL and url not in _reach_busy:
+        _reach_busy.add(url)
+        threading.Thread(target=_refresh_reach, args=(url,), daemon=True).start()
+    return hit[1] is None
 
 
 def public_settings(force_sync: bool = False) -> dict:
@@ -269,6 +310,119 @@ def _client(timeout: float) -> "httpx.Client":
 
 class RecognitionError(RuntimeError):
     pass
+
+
+def is_unreachable(e: Exception) -> bool:
+    return isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout))
+
+
+def explain_error(e: Exception, name: str, url: str) -> str:
+    """把识别服务的连接错误换成能照着处理的中文提示。"""
+    if isinstance(e, RecognitionError):
+        return str(e)
+    raw = " ".join(str(e).split())
+    low = raw.lower()
+    host = url.split("//")[-1].split("/")[0]
+    tail = "请管理员到「系统管理 → 识别服务」检查地址并点「测试」"
+    if any(k in low for k in ("name resolution", "name or service not known", "nodename nor servname", "getaddrinfo")):
+        return f"{name}未就绪：找不到主机 {host.split(':')[0]}（该服务的容器没有启动，或没有加入平台所在的 Docker 网络）。{tail}"
+    if isinstance(e, httpx.ConnectTimeout):
+        return f"{name}连接超时（{host}），可能被防火墙拦截或服务未启动。{tail}"
+    if isinstance(e, httpx.ConnectError):
+        return f"{name}连不上（{host}），服务可能没有启动。{tail}"
+    if isinstance(e, httpx.TimeoutException):
+        return f"{name}处理超时，文件可能过大或服务正忙，请稍后重试或拆分文件"
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"{name}返回错误 {e.response.status_code}：{' '.join(e.response.text.split())[:120]}"
+    return f"{name}处理失败：{raw[:160]}"
+
+
+def mineru_image_boxes(data: bytes, cfg: dict) -> list[dict]:
+    """图片交 MinerU 识别：按版面分段返回文字与坐标（段落级，表格还原成「列 | 列」的行）。"""
+    from PIL import Image, ImageOps
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))   # 手机照片的方向信息：与浏览器显示一致，坐标才对得上
+    im.load()
+    if im.mode != "RGB":
+        im = im.convert("RGB")
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    blocks = (_mineru_blocks("document.png", buf.getvalue(), "image/png", 1, cfg, deadline=600) or [[]])[0]
+    return scale_blocks(blocks, *im.size)
+
+
+def scale_blocks(blocks: list[dict], w: int, h: int) -> list[dict]:
+    """MinerU 的段落坐标（0–1000 归一化）换算成像素框；没有坐标的给整页框。"""
+    out = []
+    for b in blocks:
+        bb = b.get("bbox") or [0, 0, 1000, 1000]
+        x0, y0, x1, y1 = (int(round(v)) for v in (bb[0] * w / 1000, bb[1] * h / 1000, bb[2] * w / 1000, bb[3] * h / 1000))
+        out.append({"box": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], "text": b["text"], "score": 1.0})
+    return out
+
+
+def recognize_image(data: bytes, cfg: dict | None = None) -> tuple[list[dict], str, str]:
+    """识别一张图片 → (识别框, 实际使用的引擎, 说明)。
+
+    首选「文字识别」服务；只有它连不上、且管理员已把扫描 PDF 交给 MinerU 时，才改用同一个 MinerU 识别图片
+    （不去试没有配置过的地址，避免把材料发给不相干的服务）。
+    """
+    cfg = cfg or effective()
+    p = cfg["ocr"]["provider"]
+    name, url = _name("ocr", p), cfg["ocr"]["urls"].get(p, "")
+    try:
+        return remote_ocr_image(data, cfg), ocr_label(cfg), ""
+    except Exception as e:
+        reason = explain_error(e, name, url)
+        mineru = cfg["ocr"]["urls"].get("mineru", "")
+        if p == "mineru" or not (is_unreachable(e) and cfg["ocr"].get("pdf_mode") == "mineru" and mineru):
+            raise RecognitionError(reason)
+        log.warning("OCR %s unreachable, trying MinerU: %s", p, e)
+        try:
+            boxes = mineru_image_boxes(data, cfg)
+        except Exception as e2:
+            raise RecognitionError(reason + "；备用的 " + explain_error(e2, "MinerU", mineru))
+        return boxes, f"Nexent · MinerU（{mineru}）", f"{name}连不上，已改用 MinerU（按段落定位）"
+
+
+def print_health() -> int:
+    """部署 / 诊断脚本用：逐项打印识别服务能否连上，返回连不上的项数。"""
+    bad = 0
+    for kind, label in (("ocr", "文字识别"), ("asr", "语音识别")):
+        h = service_health(kind, ttl=0)
+        bad += 0 if h["ok"] else 1
+        print(f"[{label}] {'可用' if h['ok'] else '不可用'} · {h['engine']}" + (f" · {h['message']}" if h["message"] else ""))
+    return bad
+
+
+_health: dict[str, Any] = {}
+
+
+def service_health(kind: str, ttl: float = 30.0) -> dict:
+    """当前生效的识别服务能否连上（给业务页面提示用，只测 TCP 连接，不上传任何内容）。"""
+    now = time.monotonic()
+    hit = _health.get(kind)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    cfg = effective()
+    p = cfg[kind]["provider"]
+    if p == "builtin":
+        out = {"ok": builtin_available()[kind], "engine": _name(kind, p), "message": ""}
+    else:
+        name, url = _name(kind, p), cfg[kind]["urls"].get(p, "")
+        err = _probe(url)
+        out = {"ok": err is None, "engine": name, "message": "" if err is None else explain_error(err, name, url)}
+        mineru = cfg["ocr"]["urls"].get("mineru", "") if kind == "ocr" else ""
+        if err is not None and p != "mineru" and mineru and cfg["ocr"].get("pdf_mode") == "mineru" and _probe(mineru) is None:
+            out.update(ok=True, degraded=True, message=f"{name}连不上，图片将改用 MinerU 识别（按段落定位）")
+        if err is None and p == "mineru":
+            try:     # 排队数：MinerU 一般一次只处理一个任务，让使用者知道要等
+                with _client(5) as c:
+                    js = c.get(url + "/health").json()
+                out["queued"] = int(js.get("queued_tasks") or 0) + int(js.get("processing_tasks") or 0)
+            except Exception:
+                pass
+    _health[kind] = (now, out)
+    return out
 
 
 # =============================== OCR ===============================
@@ -302,6 +456,8 @@ def remote_ocr_image(data: bytes, cfg: dict | None = None) -> list[dict]:
     cfg = cfg or effective()
     provider = cfg["ocr"]["provider"]
     url = cfg["ocr"]["urls"].get(provider, "")
+    if provider == "mineru":
+        return mineru_image_boxes(data, cfg)
     b64, w, h = _to_png_b64(data)
     with _client(150) as c:
         if provider == "umi_ocr":
@@ -356,15 +512,63 @@ def remote_ocr_image(data: bytes, cfg: dict | None = None) -> list[dict]:
     raise RecognitionError(f"未知的 OCR 服务：{provider}")
 
 
+_mineru_slots = threading.BoundedSemaphore(max(1, int(os.getenv("CTAS_MINERU_MAX_INFLIGHT", "") or 8)))
+
+
+def _table_text(html: str) -> str:
+    """表格 HTML → 每行「列 | 列」的文本（跨行跨列不展开）。"""
+    import html as _html
+    import re
+    rows = []
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S | re.I):
+        cells = [" ".join(_html.unescape(re.sub(r"<[^>]+>", " ", c)).split())
+                 for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr, re.S | re.I)]
+        if any(cells):
+            rows.append(" | ".join(cells))
+    return "\n".join(rows)
+
+
+def _mineru_text(b: dict) -> str:
+    import re
+    parts = []
+    for key in ("table_caption", "table_body", "table_footnote", "text", "list_items",
+                "img_caption", "image_caption", "img_footnote", "image_footnote", "code_body"):
+        v = b.get(key)
+        if isinstance(v, list):
+            v = "\n".join(x for x in v if isinstance(x, str))
+        if not isinstance(v, str) or not v.strip():
+            continue
+        v = _table_text(v) or v if key == "table_body" and "<t" in v.lower() else v
+        parts.append(re.sub(r"\\([*_#`~\[\]()<>|$-])", r"\1", v.strip()))   # 去掉 Markdown 转义符
+    return "\n".join(parts)
+
+
+def mineru_pdf_blocks(pdf_bytes: bytes, page_count: int, cfg: dict | None = None, deadline: int = 900) -> list[list[dict]]:
+    """整份 PDF 交 MinerU 解析，返回逐页的段落 [{text, bbox(0–1000)}]（协议同 Nexent 文件解析 · MinerU）。"""
+    return _mineru_blocks("document.pdf", pdf_bytes, "application/pdf", page_count, cfg or effective(), deadline)
+
+
 def mineru_pdf_pages(pdf_bytes: bytes, page_count: int, cfg: dict | None = None, deadline: int = 900) -> list[str]:
-    """整份 PDF 交 MinerU 解析，返回逐页文本（协议同 Nexent 文件解析 · MinerU）。"""
-    cfg = cfg or effective()
+    return ["\n".join(b["text"] for b in p) for p in mineru_pdf_blocks(pdf_bytes, page_count, cfg, deadline)]
+
+
+def _mineru_blocks(filename: str, data: bytes, mime: str, page_count: int, cfg: dict, deadline: int) -> list[list[dict]]:
+    # MinerU 一次只处理一两个任务，其余在它那边排队；限制平台同时等待的数量，避免把平台的工作线程占满
+    if not _mineru_slots.acquire(timeout=60):
+        raise RecognitionError("当前识别任务较多，请稍后再试")
+    try:
+        return _mineru_run(filename, data, mime, page_count, cfg, deadline)
+    finally:
+        _mineru_slots.release()
+
+
+def _mineru_run(filename: str, data: bytes, mime: str, page_count: int, cfg: dict, deadline: int) -> list[list[dict]]:
     url = cfg["ocr"]["urls"]["mineru"]
     form = {"backend": "pipeline", "lang_list": "ch", "parse_method": "auto",
             "table_enable": "true", "formula_enable": "false",
             "return_content_list": "true", "return_md": "false"}
     with _client(60) as c:
-        r = c.post(url + "/tasks", data=form, files={"files": ("document.pdf", pdf_bytes, "application/pdf")})
+        r = c.post(url + "/tasks", data=form, files={"files": (filename, data, mime)})
         r.raise_for_status()
         task = r.json()["task_id"]
         end = time.monotonic() + deadline
@@ -378,19 +582,16 @@ def mineru_pdf_pages(pdf_bytes: bytes, page_count: int, cfg: dict | None = None,
                 blocks = res.json()["results"]["document"]["content_list"]
                 if isinstance(blocks, str):
                     blocks = json.loads(blocks)
-                pages: list[list[str]] = [[] for _ in range(page_count)]
+                pages: list[list[dict]] = [[] for _ in range(page_count)]
                 for b in blocks:
                     idx = b.get("page_idx")
                     if type(idx) is not int or not 0 <= idx < page_count:
                         continue
-                    for key in ("table_caption", "table_body", "table_footnote", "text", "list_items",
-                                "img_caption", "img_footnote", "code_body"):
-                        v = b.get(key)
-                        if isinstance(v, list):
-                            v = "\n".join(x for x in v if isinstance(x, str))
-                        if isinstance(v, str) and v.strip():
-                            pages[idx].append(v.strip())
-                return ["\n".join(p) for p in pages]
+                    text, bb = _mineru_text(b), b.get("bbox")
+                    if text:
+                        ok = isinstance(bb, (list, tuple)) and len(bb) == 4 and all(isinstance(v, (int, float)) for v in bb)
+                        pages[idx].append({"text": text, "bbox": list(bb) if ok else None})
+                return pages
             if status in ("failed", "cancelled", "canceled"):
                 raise RecognitionError("MinerU 任务失败")
             time.sleep(1)

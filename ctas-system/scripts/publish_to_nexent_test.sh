@@ -24,7 +24,12 @@ git -C "$DEST" pull --ff-only --quiet
 
 REV="$(git -C "$ROOT" rev-parse --short HEAD)"
 # 上次同步到的版本（写在提交说明的 Synced-From 行里），用于列出本次包含的提交
-PREV="$(git -C "$DEST" log -1 --format=%B -- ctas-system | sed -n 's/^Synced-From: ctas-system \([0-9a-f]*\).*/\1/p')"
+# 往回多找几条：运维可能直接在该仓库提交过 ctas-system 的改动，那些提交没有这一行
+PREV="$(git -C "$DEST" log -50 --format=%B -- ctas-system | sed -n 's/^Synced-From: ctas-system \([0-9a-f]*\).*/\1/p' | head -n 1)"
+# 上次同步之后在该仓库直接改过 ctas-system 的提交：同步会以本仓库为准覆盖，先列出来核对是否已并入
+git -C "$DEST" log -50 --format='%h %an %s%x09%B%x00' -- ctas-system | tr '\n\0' ' \n' | while IFS= read -r line; do
+  case "$line" in *"Synced-From: ctas-system"*) break ;; *[!\ ]*) echo "注意：该仓库另有提交将被本次同步覆盖，请确认已并入：$(printf '%s' "$line" | cut -f1)" ;; esac
+done
 
 rm -rf "$DEST/ctas-system"
 mkdir -p "$DEST/ctas-system"

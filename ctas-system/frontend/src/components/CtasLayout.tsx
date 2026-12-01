@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Button, Dropdown, Menu, Tooltip } from 'antd'
 import {
-  DashboardOutlined, FileDoneOutlined, ApartmentOutlined, DatabaseOutlined, FileTextOutlined,
+  DashboardOutlined, FileDoneOutlined, ApartmentOutlined, FileTextOutlined, RedoOutlined, BarChartOutlined,
   QuestionCircleOutlined, FileSearchOutlined, FileImageOutlined, AudioOutlined, BookOutlined,
   SafetyCertificateOutlined, AuditOutlined, TeamOutlined, ApiOutlined, RobotOutlined, LogoutOutlined,
   MenuFoldOutlined, MenuUnfoldOutlined, UserOutlined, DownOutlined, ScanOutlined,
-  ExperimentOutlined, BankOutlined, HistoryOutlined, ClusterOutlined, LockOutlined,
+  ExperimentOutlined, BankOutlined, HistoryOutlined, ClusterOutlined, LockOutlined, DatabaseOutlined,
 } from '@ant-design/icons'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth, ROLE_NAMES, canUseModule } from '../auth'
@@ -25,16 +25,18 @@ const NAV: NavGroup[] = [
     ],
   },
   {
-    key: 'ctas', label: '审理辅助', items: [
+    key: 'ctas', label: '审理辅助（CTAS）', items: [
+      { key: '/trial-dashboard', label: '审理统计面板', icon: <BarChartOutlined /> },
       { key: '/trials', label: '审理台账', icon: <FileDoneOutlined /> },
       { key: '/ctas-materials', label: '送审材料', icon: <ApartmentOutlined /> },
+      { key: '/trials?view=appeal', label: '申诉复查', icon: <RedoOutlined /> },
+      { key: '/trial-data', label: '审理数据管理', icon: <DatabaseOutlined /> },
     ],
   },
   {
     key: 'mat', label: '材料处理', items: [
       { key: '/ocr', label: '材料识别', icon: <FileImageOutlined /> },
       { key: '/transcripts', label: '录音转写', icon: <AudioOutlined /> },
-      { key: '/archives', label: '档案数字化', icon: <DatabaseOutlined /> },
     ],
   },
   {
@@ -95,13 +97,17 @@ export default function CtasLayout() {
   useEffect(() => { try { localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0') } catch { /* ignore */ } }, [collapsed])
 
   const groups = useMemo(() => NAV.map((g) => ({
-    ...g, items: g.items.filter((i) => canUseModule(user, i.key.slice(1))),
+    ...g, items: g.items.filter((i) => canUseModule(user, i.key.slice(1).split('?')[0])),
   })).filter((g) => g.items.length), [user])
 
   const current = useMemo(() => {
+    // 带查询参数的入口（同一页面的不同视图）优先按「路径 + 参数」匹配
+    const view = new URLSearchParams(loc.search).get('view')
+    const full = view ? `${loc.pathname}?view=${view}` : ''
+    for (const g of groups) for (const i of g.items) if (full && i.key === full) return { g, i }
     for (const g of groups) for (const i of g.items) if (loc.pathname === i.key || loc.pathname.startsWith(i.key + '/')) return { g, i }
     return null
-  }, [groups, loc.pathname])
+  }, [groups, loc.pathname, loc.search])
 
   const menuItems = groups.map((g) => ({
     type: 'group' as const,
@@ -183,7 +189,7 @@ export default function CtasLayout() {
           </div>
           <div className="cx-top-actions">
             {user?.dept_name && (
-              <Tooltip title={user.role === 'admin' ? '平台管理员看不到各部门的数据' : '部门之间数据完全隔离：只看得到本部门上传的数据及其过程、结果'}>
+              <Tooltip title={user.trial_readonly ? '只读查看案件审理室的审理数据；看不到其他部门的数据' : '部门之间数据完全隔离：只看得到本部门上传的数据及其过程、结果'}>
                 <span className="cx-dept-pill"><LockOutlined /> {user.dept_name}</span>
               </Tooltip>
             )}

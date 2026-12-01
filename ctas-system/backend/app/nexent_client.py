@@ -28,6 +28,7 @@ try:  # openai 3.x 依赖的是 httpx2（API 与 httpx 一致）；两者择一�
 except ImportError:  # pragma: no cover
     import httpx2 as httpx  # type: ignore
 
+from app.agent_gate import BUSY, GATE
 from app.config import BASE_DIR
 
 SETTINGS_FILE = Path(os.getenv("NEXENT_SETTINGS_FILE") or (BASE_DIR / "data" / "nexent_settings.json"))
@@ -51,6 +52,8 @@ SCENES: dict[str, tuple[str, str, str]] = {
     "analysis": ("研判分析", "审理协审、类案比对等需要推理的分析（经数据凭证只取本部门数据）", "ctas_analyst"),
     "doc_assist": ("文书助手", "文书起草、文书校验页的对话操作：查模板、按要素起草、校验、核对法规引用", "ctas_doc_assistant"),
     "data_assist": ("数据分析助手", "资金流水分析、数据碰撞页的对话操作：流水筛查、碰撞试算、命中查询", "ctas_data_assistant"),
+    "ocr_assist": ("材料识别助手", "材料识别页的对话操作：整理识别文本、提取要素、归纳要点（只处理用户附带的识别结果）", "ctas_ocr_assistant"),
+    "asr_assist": ("录音转写助手", "录音转写页的对话操作：查转写稿、整理纪要与要点、时间线、矛盾点", "ctas_asr_assistant"),
 }
 # 代码里各调用点的 scene 标签 → 场景
 SCENE_ALIASES = {
@@ -152,6 +155,8 @@ def public_settings(cfg: dict | None = None) -> dict:
         "default_agent": cfg.get("default_agent") or "",
         "attach_context_default": bool(cfg.get("attach_context_default", True)),
         "timeout": int(cfg.get("timeout") or 600),
+        "web_url": os.getenv("NEXENT_WEB_URL", "").strip().rstrip("/"),
+        "gate": GATE.snapshot(),
         "scene_agents": cfg.get("scene_agents") or {},
         "scenes": [{"key": k, "name": v[0], "desc": v[1], "default": v[2]} for k, v in SCENES.items()],
         "tenant_mode": cfg.get("tenant_mode") or "shared",
@@ -188,6 +193,7 @@ def settings_for_dept(dept_id: int | None, is_system: bool = False, base: dict |
     （未开通时 api_key 为空 → is_ready 为假，调用方据此报「本部门未开通」，不回落到共享租户）。"""
     cfg = dict(base or load_settings())
     cfg["tenant_ref"] = PLATFORM
+    cfg["dept_id"] = dept_id              # 并发闸门按部门计数（共享租户模式下也区分部门）
     if cfg.get("tenant_mode") != "per_dept" or is_system:
         return cfg
     t = (cfg.get("dept_tenants") or {}).get(str(dept_id or "")) or {}
@@ -269,6 +275,35 @@ def _explain(resp) -> str:
     if resp.status_code == 429:
         return "Nexent 请求过于频繁（429），请稍后再试"
     return f"Nexent 返回 {resp.status_code}：{detail or '未知错误'}"
+
+
+# 智能体运行报错多为英文技术信息，先换成使用者看得懂的话（原文附在后面，便于运维定位）
+_ERROR_HINTS: list[tuple[tuple[str, ...], str]] = [
+    (("maximum context", "context length", "context_length", "max_model_len", "too many tokens", "prompt is too long"),
+     "内容超过了大模型一次能处理的长度，请精简提问、减少附件，或新建会话再问"),
+    (("out of memory", "outofmemory", "oom", "npu oom", "cuda oom"),
+     "模型服务显存不足，请稍后再试；反复出现请联系管理员检查模型服务的并发设置"),
+    (("429", "rate limit", "too many requests"), "模型服务当前请求较多，请稍后再试"),
+    (("apiconnectionerror", "connection error", "connecterror", "connection refused", "model_connection_error",
+      "name or service not known", "name resolution"),
+     "连接不上大模型服务，请联系管理员检查模型服务是否启动、地址是否可达"),
+    (("timeout", "timed out"), "大模型响应超时，请稍后重试"),
+    (("401", "invalid api key", "authentication", "unauthorized"), "模型服务拒绝了访问凭据，请管理员检查 Nexent「模型配置」"),
+    (("model not found", "does not exist", "model_not_found"), "模型服务里找不到智能体所用的模型，请管理员检查 Nexent「模型配置」"),
+]
+
+
+def friendly_error(msg: Any) -> str:
+    raw = " ".join(str(msg or "").split())
+    if not raw:
+        return "智能体运行出错，请重试"
+    low = raw.lower()
+    for keys, text in _ERROR_HINTS:
+        if any(re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", low) for k in keys):
+            return f"{text}（{raw[:160]}）"
+    if re.search(r"[\u4e00-\u9fff]", raw):      # 已是中文提示，原样给出
+        return raw[:400]
+    return f"智能体运行出错，请重试；反复出现请把括号内信息发给管理员（{raw[:200]}）"
 
 
 # ----------------------------- 同步调用 -----------------------------
@@ -387,6 +422,16 @@ def run_agent(cfg: dict, agent_name: str, query: str, *, timeout: float = 300, m
     返回 {"text", "conversation_id", "error"}；只取主智能体的最终答案（subagent_start 声明的子智能体不计入），
     流里拿不到时以 Nexent 已持久化的会话记录兜底。
     """
+    ticket = GATE.wait(cfg.get("dept_id"), timeout=min(timeout, 60))
+    if ticket is None:
+        return {"text": "", "conversation_id": None, "error": BUSY}
+    try:
+        return _run_agent(cfg, agent_name, query, timeout=timeout, meta=meta)
+    finally:
+        GATE.leave(ticket)
+
+
+def _run_agent(cfg: dict, agent_name: str, query: str, *, timeout: float, meta: dict | None) -> dict:
     out: dict[str, Any] = {"text": "", "conversation_id": None, "error": ""}
     payload = {"agent_name": agent_name, "query": query, "final_answer_mode": "complete",
                "meta_data": {"source": "ctas", **(meta or {})}}
@@ -432,7 +477,7 @@ def run_agent(cfg: dict, agent_name: str, query: str, *, timeout: float = 300, m
                             if isinstance(t, str) and t:
                                 answer = t if ev.get("answer_phase") in (None, "complete") else answer + t
                         elif et == "error":
-                            out["error"] = str(ev.get("content") or "智能体运行出错")
+                            out["error"] = friendly_error(ev.get("content"))
     except httpx.TimeoutException:
         out["error"] = f"智能体响应超时（>{int(timeout)}s）"
     except httpx.HTTPError as e:

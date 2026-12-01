@@ -13,10 +13,12 @@ export interface CurrentUser {
   /** self = 本部门（部门之间数据完全隔离）；platform = 平台管理员（看不到各部门数据） */
   data_scope?: string
   data_scope_label?: string
+  /** 审理数据查看账号（委领导、平台管理员）：只读 */
+  trial_readonly?: boolean
 }
 
 export const ROLE_NAMES: Record<string, string> = {
-  admin: '平台管理员', staff: '业务人员',
+  admin: '平台管理员', leader: '委领导（审理数据只读）', staff: '业务人员',
   // 旧版岗位（升级时已并为业务人员），仅用于缓存的旧登录态显示
   xinfang: '业务人员', banan: '业务人员', shenli: '业务人员',
 }

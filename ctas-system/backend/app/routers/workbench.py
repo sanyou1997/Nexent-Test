@@ -15,7 +15,7 @@ from app import tenancy
 from app.database import get_db
 from app.deps import get_current_user
 from app.models import (
-    Alert, Appeal, Archive, BankStatement, Dataset, Document, HistoricalReport, Transcript, Trial, User,
+    Alert, Appeal, BankStatement, Dataset, Document, HistoricalReport, Transcript, Trial, User,
 )
 
 router = APIRouter(prefix="/api/workbench", tags=["workbench"])
@@ -42,7 +42,7 @@ def _section(key, title, route, items, total) -> dict:
 def _trials(db, now):
     from app.routers.trials import _sla
     items, total = [], 0
-    for t in db.query(Trial).filter(~Trial.status.in_(["不予受理"])).all():
+    for t in db.query(Trial).filter(~Trial.status.in_(["不予受理"]), Trial.archived_at.is_(None)).all():
         if t.status == "已执行" and getattr(t, "execution_closed", 0):
             continue
         total += 1
@@ -68,7 +68,6 @@ def _appeals(db, now):
 # 工具 → (模块键, 名称, 路由, 模型, 标题字段, 状态字段, 额外过滤)
 TOOLS = [
     ("transcripts", "录音转写", "/transcripts", Transcript, "filename", "status", None),
-    ("archives", "档案数字化", "/archives", Archive, "title", "status", None),
     ("documents", "文书起草", "/documents", Document, "title", "status", None),
     ("bank", "资金流水分析", "/bank", BankStatement, "filename", None, None),
     ("supervise", "碰撞数据集", "/supervise", Dataset, "name", None, None),
@@ -111,8 +110,10 @@ def workbench(user: User = Depends(get_current_user), db: Session = Depends(get_
                                  "total": 0, "overdue": 0, "soon": 0, "items": [], "error": type(e).__name__})
     return {
         "role": user.role, "dept_name": scope.label if scope else "",
-        "isolation": "平台管理：只含平台共享内容与系统管理部门的数据" if (scope and scope.admin)
+        "isolation": "平台管理：平台共享内容与系统管理部门的数据；审理数据只读" if (scope and scope.admin)
+        else "审理数据只读：可查看案件审理室的审理事项、材料与文书" if (scope and scope.trial_depts)
         else "本部门数据：只统计本部门上传的数据及其过程、结果",
+        "trial_readonly": bool(scope and scope.trial_depts),
         "sections": sections, "tools": _tools(db, scope),
         "totals": {"pending": sum(s["total"] for s in sections),
                    "overdue": sum(s["overdue"] for s in sections),

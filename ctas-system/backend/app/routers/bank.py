@@ -438,12 +438,12 @@ def analyze(rows: list, threshold: float) -> dict:
 
 # ---------------- 解析（不落库，返回预览+建议映射+质检预览）----------------
 @router.post("/parse")
-async def parse(
+def parse(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    data = await file.read()
+    data = file.file.read()
     raw, enc = _read_raw(file.filename or "", data)
     if raw.empty or len(raw) < 2:
         raise HTTPException(422, "文件无有效数据行")
@@ -473,7 +473,7 @@ async def parse(
 
 # ---------------- 确认导入（带选定映射落库 + 完整性质检 + 分析）----------------
 @router.post("/confirm")
-async def confirm(
+def confirm(
     file: UploadFile = File(...),
     mapping: str = Form("{}"),
     header_row: int = Form(0),
@@ -488,7 +488,7 @@ async def confirm(
         mp = {}
     if not isinstance(mp, dict) or not mp:
         raise HTTPException(422, "未提供有效的列映射")
-    data = await file.read()
+    data = file.file.read()
     raw, _enc = _read_raw(file.filename or "", data)
     if raw.empty or len(raw) <= header_row:
         raise HTTPException(422, "文件无有效数据行或表头行越界")

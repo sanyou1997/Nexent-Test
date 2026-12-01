@@ -1,11 +1,12 @@
 #!/bin/sh
 # 一键部署 / 升级纪检监察业务辅助平台，可重复执行（已完成的步骤自动跳过）。
-# 用法：sh scripts/deploy.sh [Nexent 账号邮箱] [--nexent] [--check] [--keep-memory] [--dept-tenants | --shared-tenant]
+# 用法：sh scripts/deploy.sh [Nexent 账号邮箱] [--nexent] [--check] [--keep-memory] [--reset-agents] [--dept-tenants | --shared-tenant]
 #   Nexent 账号邮箱  放业务智能体的 Nexent 账号；首次必须给出，脚本记入 .env（CTAS_NEXENT_EMAIL），以后可省略。
 #                    不需要该账号的密码：接入步骤在 nexent-config 容器内按邮箱调用 Nexent 自身的服务函数。
 #   --nexent         先在 Nexent-Test 根目录运行 restore.py start（Nexent 覆盖文件有更新时用）
 #   --check          最后运行 scripts/run_checks.sh（全模块功能检查）
 #   --keep-memory    不关闭该账号的智能体记忆（默认关闭，避免智能体把其他案件的内容带进回答）
+#   --reset-agents   场景智能体恢复为租户默认模型和平台自带提示词（默认保留在 Nexent 里选的模型、改过的提示词）
 #   --dept-tenants   每个业务部门一个 Nexent 租户（记入 .env CTAS_NEXENT_TENANT_MODE=per_dept，以后可省略）：
 #                    为各部门建服务账号与租户、复制模型配置，并各装一套场景智能体、法规知识库与部门级 MCP；
 #                    各部门在 Nexent 里的会话、附件、调用记录分开存放。服务账号邮箱为 ctas-<部门编码>@<CTAS_DEPT_EMAIL_DOMAIN>
@@ -18,15 +19,16 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export MSYS_NO_PATHCONV=1   # Windows Git Bash 下不改写容器内路径；Linux 下无影响。调用的子脚本自行处理，调用时清除
 
-EMAIL=""; CHECK=0; MEMORY=off; NEXENT=0; WARN=0; TMODE=""
+EMAIL=""; CHECK=0; MEMORY=off; NEXENT=0; WARN=0; TMODE=""; RESET=""
 for a in "$@"; do
   case "$a" in
     --check) CHECK=1 ;;
     --keep-memory) MEMORY=keep ;;
+    --reset-agents) RESET=--reset ;;
     --nexent) NEXENT=1 ;;
     --dept-tenants) TMODE=per_dept ;;
     --shared-tenant) TMODE=shared ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     -*) echo "未知参数：$a（sh scripts/deploy.sh --help 查看用法）"; exit 2 ;;
     *) EMAIL="$a" ;;
   esac
@@ -189,7 +191,7 @@ else
 
   # 5f 场景智能体
   docker cp docker/nexent/install_scene_agents.py nexent-config:/tmp/install_scene_agents.py >/dev/null
-  if NX nexent-config python /tmp/install_scene_agents.py --email "$EMAIL"; then
+  if NX nexent-config python /tmp/install_scene_agents.py --email "$EMAIL" $RESET; then
     echo "[场景智能体] 已安装 / 更新"
   else
     warn "场景智能体安装失败：多为该账号还没配置默认对话模型，见上方输出"
@@ -223,7 +225,7 @@ else
       else
         warn "$DNAME：MCP 注册失败"; FAILED=1
       fi
-      NX nexent-config python /tmp/install_scene_agents.py --email "$DEMAIL" >/dev/null \
+      NX nexent-config python /tmp/install_scene_agents.py --email "$DEMAIL" --follow "$EMAIL" $RESET >/dev/null \
         || { warn "$DNAME：场景智能体安装失败"; FAILED=1; }
       echo "  已开通：本部门租户、法规知识库、部门级 MCP、场景智能体"
       IFS='
@@ -250,6 +252,8 @@ fi
 PORT="$(envget CTAS_PORT)"; PORT="${PORT:-8090}"
 IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 case "$(envget CTAS_BIND)" in 0.0.0.0) HOST="${IP:-<服务器IP>}" ;; *) HOST=127.0.0.1 ;; esac
+docker exec -w /app ctas python -c "import sys; from app import recognizer as r; sys.exit(1 if r.print_health() else 0)" \
+  || warn "有识别服务连不上（见上方）。材料识别 / 录音转写会报错，其余功能不受影响。处理：启动对应服务，或在「系统管理 → 识别服务」改为可用的服务"
 printf '\n完成：http://%s:%s' "$HOST" "$PORT"
 [ $WARN -gt 0 ] && printf '（%s 项需要注意，见上方 [注意]）' "$WARN"
 printf '\n首次部署：用 admin 登录后立即修改密码，在「用户管理」重置或停用演示账号，在「部门与权限」按实际机构调整。\n'
