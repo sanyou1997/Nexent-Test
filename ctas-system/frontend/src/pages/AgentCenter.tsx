@@ -10,12 +10,21 @@ import {
 } from '../api/nexent'
 import { useAuth } from '../auth'
 
+const CATEGORIES: { key: string; label: string; match: (name: string) => boolean }[] = [
+  { key: 'all', label: '全部', match: () => true },
+  { key: 'ctas', label: '纪委综合', match: (n) => n.startsWith('ctas_') || n === 'discipline_case_review' },
+  { key: 'office', label: '办公', match: (n) => n.startsWith('office_') },
+  { key: 'casekit', label: '办案', match: (n) => n.startsWith('casekit_') },
+  { key: 'other', label: '其他', match: (n) => !n.startsWith('ctas_') && !n.startsWith('office_') && !n.startsWith('casekit_') && n !== 'discipline_case_review' },
+]
+
 const QUICK: Record<string, string[]> = {
   default: ['这个智能体能帮我做什么？', '请列出你可以调用的工具和知识库'],
 }
 
 /** 智能体中心：调用 Nexent 平台已发布的智能体（会话能力经 CTAS 后端代理）。 */
-export default function AgentCenter() {
+export default function AgentCenter({ only, title, subtitle }:
+  { only?: string; title?: string; subtitle?: string } = {}) {
   const nav = useNavigate()
   const { user } = useAuth()
   const [params, setParams] = useSearchParams()
@@ -25,10 +34,21 @@ export default function AgentCenter() {
   const [cid, setCid] = useState<number | null>(params.get('c') ? Number(params.get('c')) : null)
   const [convs, setConvs] = useState<NexentConversation[]>([])
   const [kw, setKw] = useState('')
+  const [cat, setCat] = useState('all')
+  const pool = useMemo(() => (only ? agents.filter((a) => a.name.startsWith(only)) : agents), [agents, only])
+  const counts = useMemo(() => {
+    const m: Record<string, number> = {}
+    CATEGORIES.forEach((c) => { m[c.key] = pool.filter((a) => c.match(a.name)).length })
+    return m
+  }, [pool])
+  const shown = useMemo(() => {
+    const conf = CATEGORIES.find((c) => c.key === cat) || CATEGORIES[0]
+    return pool.filter((a) => conf.match(a.name))
+  }, [pool, cat])
 
   useEffect(() => {
-    if (!agentName && agents.length) setAgentName(defaultAgent && agents.some((a) => a.name === defaultAgent) ? defaultAgent : agents[0].name)
-  }, [agents, defaultAgent, agentName])
+    if (!agentName && shown.length) setAgentName(defaultAgent && shown.some((a) => a.name === defaultAgent) ? defaultAgent : shown[0].name)
+  }, [shown, defaultAgent, agentName])
 
   const loadConvs = useCallback(() => {
     if (!ready) return
@@ -45,8 +65,8 @@ export default function AgentCenter() {
 
   const filtered = useMemo(() => {
     const k = kw.trim()
-    return k ? agents.filter((a) => (a.display_name + a.description + a.name).includes(k)) : agents
-  }, [agents, kw])
+    return k ? shown.filter((a) => (a.display_name + a.description + a.name).includes(k)) : shown
+  }, [shown, kw])
 
   const openConv = (c: NexentConversation) => {
     setAgentName(c.agent_name)
@@ -61,14 +81,14 @@ export default function AgentCenter() {
     } catch (e: any) { message.error(e?.response?.data?.detail || '移除失败') }
   }
 
-  const agentDesc = agents.find((a) => a.name === agentName)
+  const agentDesc = shown.find((a) => a.name === agentName)
 
   return (
     <div className="cx-page cx-agent-center">
       <div className="cx-page-head">
         <div>
-          <div className="cx-page-title"><RobotOutlined /> 智能体中心</div>
-          <div className="cx-page-sub">调用 Nexent 平台已发布的智能体。会话经本系统代理，按人归属、全程留痕。</div>
+          <div className="cx-page-title"><RobotOutlined /> {title || '智能体中心'}</div>
+          <div className="cx-page-sub">{subtitle || '调用 Nexent 平台已发布的智能体。会话经本系统代理，按人归属、全程留痕。'}</div>
         </div>
         <div className="cx-page-actions">
           <Button icon={<ReloadOutlined />} loading={stLoading || loading} onClick={() => { refresh().then(() => reload()) }}>刷新</Button>
@@ -85,8 +105,18 @@ export default function AgentCenter() {
             <div className="cx-card cx-ac-agents">
               <div className="cx-card-head">
                 <span>已发布智能体</span>
-                <Tag className="cx-tag-soft">{agents.length}</Tag>
+                <Tag className="cx-tag-soft">{shown.length}</Tag>
               </div>
+              {!only && (
+                <div style={{ padding: '0 12px 8px', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {CATEGORIES.map((c) => (
+                    <Tag.CheckableTag key={c.key} checked={cat === c.key} onChange={() => setCat(c.key)}>
+                      {c.label}
+                      <span style={{ opacity: 0.55, marginLeft: 4 }}>{counts[c.key] ?? 0}</span>
+                    </Tag.CheckableTag>
+                  ))}
+                </div>
+              )}
               <div style={{ padding: '0 12px 8px' }}>
                 <Input size="small" allowClear prefix={<SearchOutlined />} placeholder="搜索智能体" value={kw} onChange={(e) => setKw(e.target.value)} />
               </div>
@@ -145,7 +175,7 @@ export default function AgentCenter() {
           <section className="cx-card cx-ac-chat">
             {agentName ? (
               <ChatPanel
-                agents={agents}
+                agents={shown}
                 agentName={agentName}
                 conversationId={cid}
                 onConversationChange={setCid}
