@@ -1,0 +1,34 @@
+name: office
+
+services:
+  office-service:
+    image: office-service:1.0
+    container_name: office-service
+    restart: unless-stopped
+    networks:
+      - ctas_default
+      - nexent_network
+    environment:
+      OFFICE_SECRET: ${OFFICE_SECRET:?请在 /opt/office-service/.env 中设置 OFFICE_SECRET}
+      OFFICE_PLATFORM_BASE: ${OFFICE_PLATFORM_BASE:-http://192.168.2.101:8090}
+      OFFICE_TOKENS: ${OFFICE_TOKENS:?缺少部门令牌映射}
+    volumes:
+      - office-data:/data
+      - /opt/case-kit/bundles:/kit:ro
+    mem_limit: 4g
+    cpus: 4
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+
+volumes:
+  office-data:
+    external: true
+
+networks:
+  ctas_default:
+    external: true
+  nexent_network:
+    external: true

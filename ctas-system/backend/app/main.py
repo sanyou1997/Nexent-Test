@@ -20,7 +20,7 @@ from app import seed, migrate, demo_data, tenancy
 # 廉政档案等业务办理模块已下线（数据表保留，不再有接口）。
 from app.routers import (auth, users, regulations, qa, documents, auditlog, ocr, asr, transcripts, bank, verify,
                          trials, supervise, alerts, datasets, appeals, system, historical_reports,
-                         nexent, recognition, workbench, trial_materials, trial_admin, departments)
+                         nexent, recognition, workbench, trial_materials, trial_admin, departments, office)
 
 install_tenancy()  # 部门隔离：ORM 统一过滤 + 新建记录自动归属
 
@@ -94,7 +94,7 @@ for r in (auth.router, users.router, regulations.router, qa.router, documents.ro
           ocr.router, asr.router, transcripts.router, bank.router, verify.router, trials.router,
           supervise.router, alerts.router, datasets.router, appeals.router, system.router,
           historical_reports.router, nexent.router, recognition.router, workbench.router,
-          trial_materials.router, trial_admin.dashboard, trial_admin.router, departments.router):
+          trial_materials.router, trial_admin.dashboard, trial_admin.router, departments.router, office.router):
     app.include_router(r)
 
 @app.get("/api/health")

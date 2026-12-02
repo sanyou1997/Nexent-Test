@@ -18,6 +18,7 @@ import Supervise from './pages/Supervise'
 import CtasMaterials from './pages/CtasMaterials'
 import HistoricalReports from './pages/HistoricalReports'
 import AgentCenter from './pages/AgentCenter'
+import OfficeZone from './pages/OfficeZone'
 import NexentSettings from './pages/NexentSettings'
 import RecognitionSettings from './pages/RecognitionSettings'
 import Workbench from './pages/Workbench'
@@ -63,6 +64,7 @@ const ROUTES: [string, React.ReactNode][] = [
   ['supervise', <Supervise />],
   // 知识与智能
   ['agents', <AgentCenter />],
+  ['office', <OfficeZone />],
   ['qa', <QA />],
   ['regulations', <Regulations />],
   ['historical-reports', <HistoricalReports />],

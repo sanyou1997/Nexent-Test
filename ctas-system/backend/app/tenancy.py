@@ -71,6 +71,7 @@ MODULES: list[dict] = [
     {"key": "bank", "label": "资金流水分析", "group": "数据分析", "kind": "tool"},
     {"key": "supervise", "label": "数据碰撞", "group": "数据分析", "kind": "tool"},
     {"key": "agents", "label": "智能体中心", "group": "知识与智能", "kind": "knowledge"},
+    {"key": "office", "label": "办公专区", "group": "知识与智能", "kind": "base"},
     {"key": "qa", "label": "法规问答", "group": "知识与智能", "kind": "knowledge"},
     {"key": "regulations", "label": "法规库", "group": "知识与智能", "kind": "knowledge"},
     {"key": "historical-reports", "label": "历史报告库", "group": "知识与智能", "kind": "knowledge"},

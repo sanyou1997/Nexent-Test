@@ -183,6 +183,14 @@ export const MODULE_GROUPS: { group: string; flows: ModuleFlow[] }[] = [
           { label: '存为文书草稿', by: 'human' },
         ],
       },
+      {
+        name: '办公专区', route: '/office', goal: 'Word / Excel / PPT 生成、下载与预览',
+        steps: [
+          { label: '选择办公智能体', by: 'human' },
+          { label: '描述需求或粘贴数据', by: 'human' },
+          { label: '生成文档并下载', by: 'ai', note: '产物按部门隔离，链接 7 天有效' },
+        ],
+      },
     ],
   },
 ]
