@@ -95,6 +95,9 @@ def _fetch(t: dict) -> dict:
                     "display_name": a.get("display_name") or a["name"],
                     "model": a.get("model_name") or "",
                     "models": [m for m in (a.get("model_names") or []) if m],
+                    # 同一个模型名可能对应多条记录（llm/vlm 或历史改名留下的重复），
+                    # 统计「谁在用」必须按 model_id，否则同名模型会各自显示全部使用者。
+                    "ids": [int(x) for x in (a.get("model_ids") or []) if str(x).isdigit()],
                     "available": a.get("is_available", True) is not False,
                 }
         raw_models = nx.request(t["cfg"], "GET", "/models", timeout=10)
@@ -104,7 +107,8 @@ def _fetch(t: dict) -> dict:
                 continue
             name = m.get("model_name") or ""
             host, loc = _location(m.get("base_url") or "")
-            used_by = sorted(n for n, a in res["agents"].items() if name and (a["model"] == name or name in a["models"]))
+            mid = m.get("model_id")
+            used_by = sorted(n for n, a in res["agents"].items() if mid is not None and mid in a["ids"])
             res["models"].append({
                 "id": m.get("model_id"), "name": name, "display_name": m.get("display_name") or name,
                 "type": m.get("model_type") or "", "type_label": MODEL_TYPES.get(m.get("model_type") or "", m.get("model_type") or ""),
