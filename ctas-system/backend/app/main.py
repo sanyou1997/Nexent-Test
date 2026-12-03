@@ -15,12 +15,14 @@ import traceback
 from fastapi.staticfiles import StaticFiles
 from app.config import BASE_DIR, settings
 from app.database import Base, engine, SessionLocal, install_tenancy
-from app import seed, migrate, demo_data, tenancy
+from app import seed, migrate, demo_data, tenancy, llm_quota
+from app.slowlog import SlowRequestMiddleware
 # 工具化平台：只保留工具类模块 + 审理辅助系统（原 CTAS）；信访 / 线索 / 案件 / 党风 / 巡察 / 预警督办 /
 # 廉政档案等业务办理模块已下线（数据表保留，不再有接口）。
 from app.routers import (auth, users, regulations, qa, documents, auditlog, ocr, asr, transcripts, bank, verify,
                          trials, supervise, alerts, datasets, appeals, system, historical_reports,
-                         nexent, recognition, workbench, trial_materials, trial_admin, departments, office)
+                         nexent, recognition, workbench, trial_materials, trial_admin, departments,
+                         admin_console, llm_resources, office)
 
 install_tenancy()  # 部门隔离：ORM 统一过滤 + 新建记录自动归属
 
@@ -29,6 +31,7 @@ install_tenancy()  # 部门隔离：ORM 统一过滤 + 新建记录自动归属
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     migrate.migrate(engine)  # 旧库补列（如 is_official）
+    llm_quota.ensure_indexes(engine)  # 调用记录按部门 / 时间统计的索引（旧库补建）
     changed = migrate.migrate_tenancy(engine)  # 部门隔离：dept_id 列 / 部门内唯一
     if changed:
         print(f"[tenancy-migrate] {changed}")
@@ -84,6 +87,7 @@ async def _validation_exc(request: Request, exc: RequestValidationError):
 # 轻量迁移与数据保洁：见 app/migrate.py
 
 
+app.add_middleware(SlowRequestMiddleware)  # 慢请求计数（管理控制台 → 数据库管理 → 性能面板）
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -94,7 +98,8 @@ for r in (auth.router, users.router, regulations.router, qa.router, documents.ro
           ocr.router, asr.router, transcripts.router, bank.router, verify.router, trials.router,
           supervise.router, alerts.router, datasets.router, appeals.router, system.router,
           historical_reports.router, nexent.router, recognition.router, workbench.router,
-          trial_materials.router, trial_admin.dashboard, trial_admin.router, departments.router, office.router):
+          trial_materials.router, trial_admin.dashboard, trial_admin.router, departments.router,
+          admin_console.router, llm_resources.router, office.router):
     app.include_router(r)
 
 @app.get("/api/health")

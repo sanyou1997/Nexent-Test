@@ -13,9 +13,8 @@ import json
 import re
 import time
 
+from app import llm_quota
 from app import nexent_client as nx
-from app.database import SessionLocal
-from app.models import LLMCall
 
 _DEFAULT_TIMEOUT = {"extract": 180, "writing": 300, "review": 300, "law_qa": 300, "minutes": 300, "analysis": 600}
 
@@ -51,18 +50,10 @@ def _compose(messages: list[dict], json_mode: bool) -> str:
     return "\n\n".join(lines)
 
 
-def _record(user_id, scene, agent, ok, t0, conversation_id=None, note=""):
-    try:
-        db = SessionLocal()
-        try:
-            db.add(LLMCall(user_id=user_id, scene=scene, provider="nexent", model=(agent or "")[:50],
-                           ok=ok, latency_ms=int((time.time() - t0) * 1000),
-                           conversation_id=conversation_id, note=(note or "")[:200]))
-            db.commit()
-        finally:
-            db.close()
-    except Exception:
-        pass  # 审计记录尽力而为，绝不影响业务调用
+def _record(user_id, scene, agent, ok, t0, conversation_id=None, note="", *, dept_id=None, sent=True, tokens=(0, 0)):
+    llm_quota.record(user_id=user_id, dept_id=dept_id, scene=scene, agent=agent, ok=ok, sent=sent,
+                     latency_ms=int((time.time() - t0) * 1000), conversation_id=conversation_id,
+                     note=note, tokens=tokens)
 
 
 def chat(messages: list[dict], json_mode: bool = False, scene: str = "qa",
@@ -73,17 +64,24 @@ def chat(messages: list[dict], json_mode: bool = False, scene: str = "qa",
     key = nx.scene_of(scene) if scene not in nx.SCENES else scene
     cfg = nx.settings_for_user(user_id)
     agent = (cfg.get("scene_agents") or {}).get(key, "")
+    dept_id = cfg.get("dept_id") if user_id else None
     if not nx.is_ready(cfg):
-        _record(user_id, scene, agent, False, t0, note=cfg.get("not_ready_reason") or "Nexent 未接入或已停用")
+        _record(user_id, scene, agent, False, t0, note=cfg.get("not_ready_reason") or "Nexent 未接入或已停用",
+                dept_id=dept_id, sent=False)
         return None
     if not agent:
-        _record(user_id, scene, "", False, t0, note=f"场景「{nx.SCENES[key][0]}」未指定智能体")
+        _record(user_id, scene, "", False, t0, note=f"场景「{nx.SCENES[key][0]}」未指定智能体", dept_id=dept_id, sent=False)
+        return None
+    over = llm_quota.check(dept_id)
+    if over:   # 部门配额用完：不交给 Nexent，调用方照常走降级路径
+        _record(user_id, scene, agent, False, t0, note=over, dept_id=dept_id, sent=False)
         return None
     r = nx.run_agent(cfg, agent, _compose(messages, json_mode),
                      timeout=timeout or _DEFAULT_TIMEOUT.get(key, 300),
                      meta={"scene": scene, "user_id": user_id})
     ok = bool(r["text"]) and not r["error"]
-    _record(user_id, scene, agent, ok, t0, r.get("conversation_id"), r.get("error") or "")
+    _record(user_id, scene, agent, ok, t0, r.get("conversation_id"), r.get("error") or "",
+            dept_id=dept_id, sent=not r.get("queued_out"), tokens=r.get("tokens") or (0, 0))
     # Nexent 检索类工具会在答案里插入 [[a1]] 形式的引用标记（前端会话里渲染为角标），
     # 平台把答案写进文书 / 摘要等正文时去掉，避免残留符号。
     return _CITE.sub("", r["text"]).strip() if ok else None

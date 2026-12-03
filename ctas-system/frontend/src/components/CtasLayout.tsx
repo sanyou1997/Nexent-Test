@@ -6,6 +6,7 @@ import {
   SafetyCertificateOutlined, AuditOutlined, TeamOutlined, ApiOutlined, RobotOutlined, LogoutOutlined,
   MenuFoldOutlined, MenuUnfoldOutlined, UserOutlined, DownOutlined, ScanOutlined,
   ExperimentOutlined, BankOutlined, HistoryOutlined, ClusterOutlined, LockOutlined, DatabaseOutlined,
+  ControlOutlined, DeploymentUnitOutlined, FileWordOutlined,
 } from '@ant-design/icons'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth, ROLE_NAMES, canUseModule } from '../auth'
@@ -54,6 +55,7 @@ const NAV: NavGroup[] = [
   {
     key: 'kb', label: '知识与智能', items: [
       { key: '/agents', label: '智能体中心', icon: <RobotOutlined />, badge: 'Nexent' },
+      { key: '/office', label: '办公专区', icon: <FileWordOutlined /> },
       { key: '/qa', label: '法规问答', icon: <QuestionCircleOutlined /> },
       { key: '/regulations', label: '法规库', icon: <BookOutlined /> },
       { key: '/historical-reports', label: '历史报告库', icon: <HistoryOutlined /> },
@@ -61,6 +63,8 @@ const NAV: NavGroup[] = [
   },
   {
     key: 'sys', label: '系统管理', items: [
+      { key: '/admin-console', label: '管理控制台', icon: <ControlOutlined /> },
+      { key: '/llm-resources', label: '大模型资源', icon: <DeploymentUnitOutlined /> },
       { key: '/departments', label: '部门与权限', icon: <ClusterOutlined /> },
       { key: '/users', label: '用户管理', icon: <TeamOutlined /> },
       { key: '/audit', label: '审计日志', icon: <AuditOutlined /> },

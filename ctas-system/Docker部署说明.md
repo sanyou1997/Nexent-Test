@@ -141,6 +141,8 @@ docker cp ctas-db:/tmp/ctas-db.dump .
 docker run --rm -v ctas_ctas-data:/data -v ${PWD}:/backup alpine tar czf /backup/ctas-data.tgz -C /data .
 ```
 
+也可在「系统管理 → 管理控制台 → 数据库管理」做在线备份：备份文件在 `ctas_ctas-data` 卷的 `backups/db/` 下（上面的 `tar` 会一并带走），页面给出恢复到新库 `ctas_restore` 的命令，核对无误后再切换。备份含各部门数据，不提供网页下载。
+
 恢复数据库（先在容器内转储，避免 PowerShell 重定向损坏二进制文件）：
 
 ```powershell
@@ -162,6 +164,7 @@ docker exec ctas-db pg_restore -U ctas -d ctas --clean --if-exists /tmp/ctas-db.
 | `CTAS_AGENT_MAX_PER_DEPT` | 12 | 单个部门同时运行数，避免一个部门占满名额 |
 | `CTAS_AGENT_QUEUE_TIMEOUT` | 180 | 排队最长等待（秒） |
 | `CTAS_MINERU_MAX_INFLIGHT` | 8 | 平台同时提交给 MinerU 的任务数，其余等待；MinerU 一般一次只处理一两个 |
+| `CTAS_SLOW_MS` | 3000 | 接口耗时超过此值（毫秒）记为慢请求，见「系统管理 → 管理控制台 → 数据库管理 → 性能面板」（只存内存，重启清空） |
 
 出现 `network error`、识别失败、卡顿时，在服务器上运行只读诊断（不改配置、不重启容器，输出已脱敏）：
 
