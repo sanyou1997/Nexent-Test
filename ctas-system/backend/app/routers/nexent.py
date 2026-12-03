@@ -475,11 +475,32 @@ async def upload_attachments(files: list[UploadFile] = File(...), user: User = D
         raise HTTPException(502, nx._explain(resp))
     data = resp.json()
     items = data.get("files") or (data.get("data") or {}).get("files") or data.get("data") or []
+    out = []
     for it in items if isinstance(items, list) else []:
-        if isinstance(it, dict) and it.get("s3_url"):
-            # 附件只能在本部门的会话里引用：对象地址带部门签名，发送时校验
-            it["ctas_sig"] = tenancy.sign_ref("nexent-attachment", str(it["s3_url"]), dept_id)
-    return {"files": items, "total_bytes": total}
+        ref = _attachment_ref(it)
+        if not ref:
+            continue
+        # 附件只能在本部门的会话里引用：对象地址带部门签名，发送时校验
+        out.append({"filename": str(it.get("filename") or it.get("name") or ref.rsplit("/", 1)[-1]),
+                    "s3_url": ref, "size": it.get("size") or it.get("file_size") or 0,
+                    "ctas_sig": tenancy.sign_ref("nexent-attachment", ref, dept_id)})
+    if not out:
+        raise HTTPException(502, "Nexent 没有返回可引用的附件地址，请重试；反复出现请联系管理员检查 Nexent 服务")
+    return {"files": out, "total_bytes": total}
+
+
+def _attachment_ref(it: Any) -> str:
+    """Nexent 上传结果里可交给 /chat/run 引用的附件地址。
+    旧版返回 s3_url；2.8.5 起只返回 object_name 与 url（/nexent/<对象名>）。发送时 Nexent 会再核对附件属于本账号。"""
+    if not isinstance(it, dict):
+        return ""
+    if it.get("s3_url"):
+        return str(it["s3_url"]).strip()
+    url = str(it.get("url") or "").strip()
+    if url.startswith(("/nexent/", "s3://")):
+        return url
+    obj = str(it.get("object_name") or "").strip().lstrip("/")
+    return f"/nexent/{obj}" if obj else ""
 
 
 # ----------------------------- 流式会话 -----------------------------
