@@ -4,7 +4,7 @@ import time
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from app import audit
+from app import audit, llm_quota
 from app import nexent_client as nx
 from app.database import get_db
 from app.deps import get_current_user
@@ -115,6 +115,11 @@ def ask_stream(data: AskIn, db: Session = Depends(get_db), user: User = Depends(
     cfg = nx.settings_for_user(user.id)      # 部门租户模式：问答会话记在本部门租户
     agent = (cfg.get("scene_agents") or {}).get("law_qa", "")
     use_agent = bool(question) and nx.is_ready(cfg) and bool(agent)
+    over = llm_quota.exceeded(db, cfg.get("dept_id")) if use_agent else ""
+    if over:   # 部门配额用完（大模型资源 → 租户配额）：不发给模型，降级为平台检索
+        llm_quota.record(user_id=user.id, dept_id=cfg.get("dept_id"), scene="qa", agent=agent,
+                         ok=False, sent=False, latency_ms=0, note=over)
+        use_agent = False
     refused = weak and not use_agent
     uid, uname = user.id, user.username
     audit.write_log(db, uid, uname, action="qa_ask",
@@ -130,19 +135,18 @@ def ask_stream(data: AskIn, db: Session = Depends(get_db), user: User = Depends(
             return
         if not use_agent:
             yield _sse({"type": "ctas_qa_done", "content": {"answer": _offline_answer(question, hits), "mode": "retrieval",
-                                                             "reason": "Nexent 未接入或「法规问答」场景未指定智能体"}})
+                                                             "reason": over or "Nexent 未接入或「法规问答」场景未指定智能体"}})
             return
         payload = {"agent_name": agent, "final_answer_mode": "delta", "query": _agent_query(question, hits, weak),
                    "meta_data": {"source": "ctas", "ctas_user": uname, "action": "law_qa"}}
         meta = {"agent_name": agent, "agent_display_name": "党纪法规问答", "trial_id": None,
                 "title": f"法规问答：{question}"[:60], "with_context": False,
-                "tenant_ref": cfg.get("tenant_ref", nx.PLATFORM)}
-        t0 = time.time()
+                "tenant_ref": cfg.get("tenant_ref", nx.PLATFORM),
+                "dept_id": cfg.get("dept_id"), "usage_scene": "qa"}   # 用量由 _relay 统一记录（含 Token）
         async for chunk in _relay(cfg, payload, state, uid, uname, meta):
             yield chunk
         answer = provider._CITE.sub("", state["answer"]).strip()
         ok = len(answer) >= _MIN_LLM_ANSWER_LEN and not state.get("error")
-        provider._record(uid, "qa", agent, ok, t0, state.get("cid"), state.get("error") or "")
         if ok:
             yield _sse({"type": "ctas_qa_done", "content": {"answer": answer, "mode": "llm", "conversation_id": state["cid"]}})
         elif weak:

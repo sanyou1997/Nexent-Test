@@ -24,7 +24,7 @@ export const ROLE_NAMES: Record<string, string> = {
 }
 
 /** 系统管理类页面：仅平台管理员 */
-export const SYSTEM_MODULES = ['audit', 'departments', 'users', 'nexent-settings', 'recognition-settings']
+export const SYSTEM_MODULES = ['audit', 'departments', 'users', 'nexent-settings', 'recognition-settings', 'admin-console', 'llm-resources']
 
 /** 当前账号能否使用某功能模块（模块键 = 路由首段，如 petitions / trials） */
 export function canUseModule(user: CurrentUser | null, key: string): boolean {

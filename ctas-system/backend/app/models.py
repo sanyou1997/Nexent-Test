@@ -218,19 +218,35 @@ class AuditLog(DeptOwned, Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 class LLMCall(Base):
+    """智能体调用记录（场景调用 + 对话）。平台配置类表，不参与部门行级隔离；只有平台管理员的统计接口读取，
+    且只读条数 / 用时 / Token，不读内容（本表也不存内容）。"""
     __tablename__ = "llm_calls"
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, nullable=True)
-    scene = Column(String(30))          # 调用场景：qa / extract / document / verify / minutes ...
-    provider = Column(String(30))      # nexent（场景智能体）/ local（旧版直连）
+    dept_id = Column(Integer, nullable=True)   # 发起人所在部门（配额与用量按部门统计；系统任务为空）
+    scene = Column(String(30))          # 调用场景：qa / extract / document / verify / minutes … / chat（对话）
+    provider = Column(String(30))      # nexent = 已交给 Nexent；skipped = 未发出（未接入 / 未指定智能体 / 超配额 / 排队超时）
     model = Column(String(50))         # 实际处理的 Nexent 智能体名
     conversation_id = Column(Integer, nullable=True)  # Nexent 会话号（可回溯）
     note = Column(String(200), default="")            # 未调用 / 失败原因（降级可见）
-    prompt_tokens = Column(Integer, default=0)
-    completion_tokens = Column(Integer, default=0)
+    prompt_tokens = Column(Integer, default=0)        # Nexent 每步 token_count 事件累计（输入）
+    completion_tokens = Column(Integer, default=0)    # 同上（输出）
     latency_ms = Column(Integer, default=0)
     ok = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class LLMQuota(Base):
+    """部门智能体调用配额（按次数）：0 = 不限。平台在把请求交给 Nexent 之前检查（app/llm_quota.py）。
+    模型本身在 Nexent 里按智能体配置，平台不做模型路由；配额管的是各部门共用推理服务的份额。"""
+    __tablename__ = "llm_quotas"
+    id = Column(Integer, primary_key=True)
+    dept_id = Column(Integer, unique=True, index=True, nullable=False)
+    daily_limit = Column(Integer, default=0)
+    monthly_limit = Column(Integer, default=0)
+    note = Column(String(200), default="")
+    updated_by = Column(Integer, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow)
 
 
 class Transcript(DeptOwned, Base):

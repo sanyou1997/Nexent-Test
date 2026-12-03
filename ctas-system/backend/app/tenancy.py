@@ -80,6 +80,8 @@ MODULES: list[dict] = [
     {"key": "audit", "label": "审计日志", "group": "系统管理", "kind": "system"},
     {"key": "nexent-settings", "label": "Nexent 接入", "group": "系统管理", "kind": "system"},
     {"key": "recognition-settings", "label": "识别服务", "group": "系统管理", "kind": "system"},
+    {"key": "admin-console", "label": "管理控制台", "group": "系统管理", "kind": "system"},
+    {"key": "llm-resources", "label": "大模型资源", "group": "系统管理", "kind": "system"},
 ]
 MODULE_LABEL = {m["key"]: m["label"] for m in MODULES}
 ASSIGNABLE = [m["key"] for m in MODULES if m["kind"] in ("ctas", "tool", "knowledge")]
@@ -106,7 +108,7 @@ API_MODULES: dict[str, set[str]] = {
     "qa": {"qa"},
     "historical-reports": {"historical-reports", "trials"},
 }
-ADMIN_ONLY_APIS = {"audit"}
+ADMIN_ONLY_APIS = {"audit", "admin", "llm-resources"}
 # 审理数据接口：查看账号（委领导、平台管理员）只能读；列出的 POST 只做核对计算，不改数据
 TRIAL_APIS = {"trials", "trial-materials", "appeals", "trial-data", "trial-dashboard"}
 TRIAL_READ_POSTS = {"/api/trial-materials/completeness"}

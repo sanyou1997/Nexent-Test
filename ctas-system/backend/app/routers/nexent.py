@@ -22,7 +22,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app import audit, tenancy
+from app import audit, llm_quota, tenancy
 from app import nexent_client as nx
 from app.agent_gate import BUSY, GATE, QUEUE_TIMEOUT
 from app.database import SessionLocal, get_db
@@ -625,6 +625,9 @@ async def _stream(run, state: dict, dept_id: int | None):
 async def _relay(cfg: dict, payload: dict, state: dict, user_id: int, username: str, meta: dict):
     """调用 Nexent /chat/run 并把 SSE 原样转发；state 中累计 cid 与主智能体最终答案（处理增量/整段/回滚）。"""
     client = nx.async_client(cfg)
+    t0 = time.monotonic()
+    tokens = [0, 0]
+    sent = True
     checkpoints: dict[str, int] = {}
     sub_ids: set[str] = set()  # 子智能体调用（subagent_start 声明）；主智能体事件同样带 invocation_id，不能一律排除
 
@@ -634,11 +637,13 @@ async def _relay(cfg: dict, payload: dict, state: dict, user_id: int, username: 
         async with client.stream("POST", nx.api_root(cfg) + "/chat/run", json=payload,
                                  headers=nx.auth_headers(cfg, {"Content-Type": "application/json"})) as resp:
             if resp.headers.get("X-Stream-Status") == "conflict":
-                yield _sse({"type": "error", "content": "该会话上一轮仍在运行，请稍后再发送"})
+                sent, state["error"] = False, "该会话上一轮仍在运行，请稍后再发送"
+                yield _sse({"type": "error", "content": state["error"]})
                 return
             if resp.status_code >= 400:
                 await resp.aread()
-                yield _sse({"type": "error", "content": nx._explain(resp)})
+                sent, state["error"] = False, nx._explain(resp)
+                yield _sse({"type": "error", "content": state["error"]})
                 return
             if state.get("cid"):
                 yield _sse({"type": "ctas_conversation", "content": {"conversation_id": state["cid"], "with_context": meta.get("with_context", False)}})
@@ -683,6 +688,8 @@ async def _relay(cfg: dict, payload: dict, state: dict, user_id: int, username: 
                                     state["answer"] = text
                             else:
                                 state["answer"] += text
+                        if et == "token_count":
+                            nx._add_tokens(tokens, ev.get("content"))
                         if et == "error":
                             state["error"] = nx.friendly_error(ev.get("content"))
                             yield _sse({**ev, "content": state["error"]})
@@ -701,6 +708,11 @@ async def _relay(cfg: dict, payload: dict, state: dict, user_id: int, username: 
         await client.aclose()
         if state.get("cid"):
             _record_conversation(state["cid"], user_id, username, meta, state["answer"], final=True)
+        # 用量记录（管理控制台 / 大模型资源统计与部门配额）：只记条数、用时、Token，不记内容
+        llm_quota.record(user_id=user_id, dept_id=meta.get("dept_id"), scene=meta.get("usage_scene") or "chat", agent=meta["agent_name"],
+                         ok=sent and not state.get("error") and bool(state["answer"].strip()), sent=sent,
+                         latency_ms=int((time.monotonic() - t0) * 1000), conversation_id=state.get("cid"),
+                         note=state.get("error") or "", tokens=(tokens[0], tokens[1]))
 
 
 @router.post("/chat")
@@ -709,6 +721,11 @@ async def chat(body: ChatIn, user: User = Depends(get_current_user), db: Session
     query = (body.query or "").strip()
     if not query:
         raise HTTPException(400, "提问内容不能为空")
+    over = llm_quota.exceeded(db, cfg.get("dept_id"))
+    if over:   # 部门配额用完（大模型资源 → 租户配额）
+        llm_quota.record(user_id=user.id, dept_id=cfg.get("dept_id"), scene="chat", agent=body.agent_name,
+                         ok=False, sent=False, latency_ms=0, note=over)
+        raise HTTPException(429, over)
     if len(query) > 8000:
         raise HTTPException(400, "单次提问不超过 8000 字")
     if body.conversation_id:
@@ -775,7 +792,7 @@ async def chat(body: ChatIn, user: User = Depends(get_current_user), db: Session
     meta = {"agent_name": body.agent_name, "agent_display_name": body.agent_display_name or body.agent_name,
             "trial_id": trial_id, "subject_kind": kind, "subject_id": sid,
             "title": query.replace("\n", " ")[:60], "with_context": attached_ctx,
-            "tenant_ref": cfg.get("tenant_ref", nx.PLATFORM)}
+            "tenant_ref": cfg.get("tenant_ref", nx.PLATFORM), "dept_id": cfg.get("dept_id")}
 
     state: dict[str, Any] = {"cid": body.conversation_id, "answer": ""}
 
@@ -879,6 +896,11 @@ async def review_document(did: int, body: DocReviewIn, user: User = Depends(get_
                           db: Session = Depends(get_db)):
     """调用 Nexent 智能体校对 / 润色文书：结果另存为新版本（待采用），不覆盖当前正文。"""
     cfg = _ready_cfg(user)
+    over = llm_quota.exceeded(db, cfg.get("dept_id"))
+    if over:   # 与对话、法规问答一致：被拦下的也记一条「未发出」，用量页看得到
+        llm_quota.record(user_id=user.id, dept_id=cfg.get("dept_id"), scene="doc_review", agent="",
+                         ok=False, sent=False, latency_ms=0, note=over)
+        raise HTTPException(429, over)
     if body.mode not in REVIEW_MODES:
         raise HTTPException(400, "mode 须为 proofread（校对）或 polish（润色）")
     d = db.get(Document, did)
@@ -904,8 +926,8 @@ async def review_document(did: int, body: DocReviewIn, user: User = Depends(get_
                     {"agent": body.agent_name, "mode": body.mode, "chars": len(content)})
     user_id, username, title = user.id, user.username, d.title
     meta = {"agent_name": body.agent_name, "agent_display_name": agent_display, "trial_id": None,
-            "title": f"文书{label}：{title}"[:60], "with_context": False,
-            "tenant_ref": cfg.get("tenant_ref", nx.PLATFORM)}
+            "title": f"文书{label}：{title}"[:60], "with_context": False, "usage_scene": "doc_review",
+            "tenant_ref": cfg.get("tenant_ref", nx.PLATFORM), "dept_id": cfg.get("dept_id")}
 
     state: dict[str, Any] = {"cid": None, "answer": ""}
 

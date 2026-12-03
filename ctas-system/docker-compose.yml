@@ -50,6 +50,8 @@ services:
       CTAS_AGENT_MAX_CONCURRENT: ${CTAS_AGENT_MAX_CONCURRENT:-32}
       CTAS_AGENT_MAX_PER_DEPT: ${CTAS_AGENT_MAX_PER_DEPT:-12}
       CTAS_AGENT_QUEUE_TIMEOUT: ${CTAS_AGENT_QUEUE_TIMEOUT:-180}
+      # 慢请求阈值（毫秒），见「管理控制台 → 数据库管理 → 性能面板」
+      CTAS_SLOW_MS: ${CTAS_SLOW_MS:-3000}
       # —— 识别服务：默认跟随 Nexent 租户「文件解析」配置（只读连接，见 docker/nexent-readonly-role.sql）——
       NEXENT_DB_DSN: ${NEXENT_DB_DSN:-}
       CTAS_OCR_PROVIDER: ${CTAS_OCR_PROVIDER:-umi_ocr}

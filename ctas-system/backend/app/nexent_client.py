@@ -416,6 +416,16 @@ def strip_citations(text: str) -> str:
     return _CITE_MARK.sub("", text or "")
 
 
+def _add_tokens(acc: list[int], content) -> None:
+    """累加 Nexent token_count 事件（每个推理步骤一条）。"""
+    try:
+        d = json.loads(content) if isinstance(content, str) else (content or {})
+        acc[0] += int(d.get("step_input_tokens") or 0)
+        acc[1] += int(d.get("step_output_tokens") or 0)
+    except Exception:
+        pass
+
+
 def run_agent(cfg: dict, agent_name: str, query: str, *, timeout: float = 300, meta: dict | None = None) -> dict:
     """同步调用一个已发布智能体并取得最终答案。
 
@@ -424,7 +434,7 @@ def run_agent(cfg: dict, agent_name: str, query: str, *, timeout: float = 300, m
     """
     ticket = GATE.wait(cfg.get("dept_id"), timeout=min(timeout, 60))
     if ticket is None:
-        return {"text": "", "conversation_id": None, "error": BUSY}
+        return {"text": "", "conversation_id": None, "error": BUSY, "queued_out": True, "tokens": (0, 0)}
     try:
         return _run_agent(cfg, agent_name, query, timeout=timeout, meta=meta)
     finally:
@@ -432,7 +442,8 @@ def run_agent(cfg: dict, agent_name: str, query: str, *, timeout: float = 300, m
 
 
 def _run_agent(cfg: dict, agent_name: str, query: str, *, timeout: float, meta: dict | None) -> dict:
-    out: dict[str, Any] = {"text": "", "conversation_id": None, "error": ""}
+    out: dict[str, Any] = {"text": "", "conversation_id": None, "error": "", "tokens": (0, 0)}
+    tokens = [0, 0]
     payload = {"agent_name": agent_name, "query": query, "final_answer_mode": "complete",
                "meta_data": {"source": "ctas", **(meta or {})}}
     sub_ids: set[str] = set()
@@ -476,6 +487,8 @@ def _run_agent(cfg: dict, agent_name: str, query: str, *, timeout: float, meta: 
                             t = ev.get("content")
                             if isinstance(t, str) and t:
                                 answer = t if ev.get("answer_phase") in (None, "complete") else answer + t
+                        elif et == "token_count":
+                            _add_tokens(tokens, ev.get("content"))
                         elif et == "error":
                             out["error"] = friendly_error(ev.get("content"))
     except httpx.TimeoutException:
@@ -490,6 +503,7 @@ def _run_agent(cfg: dict, agent_name: str, query: str, *, timeout: float, meta: 
                 answer = msgs[-1]["content"]
         except Exception:
             pass
+    out["tokens"] = (tokens[0], tokens[1])
     out["text"] = strip_citations(answer).strip()
     if not out["text"] and not out["error"]:
         out["error"] = "智能体没有返回内容"

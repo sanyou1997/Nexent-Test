@@ -23,6 +23,8 @@ import NexentSettings from './pages/NexentSettings'
 import RecognitionSettings from './pages/RecognitionSettings'
 import Workbench from './pages/Workbench'
 import Departments from './pages/Departments'
+import AdminConsole from './pages/AdminConsole'
+import LlmResources from './pages/LlmResources'
 import CtasLayout from './components/CtasLayout'
 
 function Guard({ children }: { children: React.ReactNode }) {
@@ -69,6 +71,8 @@ const ROUTES: [string, React.ReactNode][] = [
   ['regulations', <Regulations />],
   ['historical-reports', <HistoricalReports />],
   // 系统管理
+  ['admin-console', <AdminConsole />],
+  ['llm-resources', <LlmResources />],
   ['departments', <Departments />],
   ['audit', <Audit />],
   ['users', <Users />],
