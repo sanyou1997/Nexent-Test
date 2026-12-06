@@ -301,7 +301,7 @@ def kit(name: str):
 @app.get("/files/{token}")
 def download(token: str, x_dept_id: int = Header(0)):
     dept, name = parse(token)
-    if x_dept_id and dept != x_dept_id:
+    if not x_dept_id or dept != x_dept_id:      # 不带部门（或部门不符）一律拒绝
         raise HTTPException(403, "无权访问该文件")
     path = FILES / name
     if not path.exists():
@@ -312,6 +312,6 @@ def download(token: str, x_dept_id: int = Header(0)):
 @app.get("/preview/{token}/{page}")
 def preview(token: str, page: int = 1, x_dept_id: int = Header(0)):
     dept, _ = parse(token)
-    if x_dept_id and dept != x_dept_id:
+    if not x_dept_id or dept != x_dept_id:      # 不带部门（或部门不符）一律拒绝
         raise HTTPException(403, "无权访问该文件")
     return FileResponse(preview_png(token, page), media_type="image/png")
