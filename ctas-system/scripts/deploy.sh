@@ -217,17 +217,21 @@ else
       NX nexent-config python /tmp/account_setup.py --email "$DEMAIL" --emit-key --memory off \
         | docker exec -i -w /app ctas python -m app.dept_tenants save-key "$DID" "$DEMAIL" "$TID" \
         || { warn "$DNAME：API Key 配置失败"; FAILED=1; continue; }
-      (unset MSYS_NO_PATHCONV; sh docker/nexent/sync_regulations_kb.sh "$DEMAIL" >/dev/null) \
-        || warn "$DNAME：法规知识库同步失败"
+      # 公共法规库：复制平台租户的入库结果（同一向量模型时不重算向量）
+      (unset MSYS_NO_PATHCONV; sh docker/nexent/sync_regulations_kb.sh --to "$DEMAIL" >/dev/null) \
+        || warn "$DNAME：法规知识库同步失败（之后运行 sh docker/nexent/sync_regulations_kb.sh --all 补齐）"
       if (CTAS_MCP_TOKEN="$(docker exec -w /app ctas python -m app.dept_tenants mcp-token "$DID")"; export CTAS_MCP_TOKEN
           NX -e CTAS_MCP_TOKEN nexent-config python /tmp/register_ctas_mcp.py --email "$DEMAIL" >/dev/null); then
         :
       else
         warn "$DNAME：MCP 注册失败"; FAILED=1
       fi
+      # 本部门资料库（部门私有，只进本部门租户）：首次建空库，随后安装场景智能体时一并绑定
+      (unset MSYS_NO_PATHCONV; sh docker/nexent/sync_dept_kb.sh --dept "$DID" --no-bind >/dev/null) \
+        || warn "$DNAME：本部门资料库同步失败（之后运行 sh docker/nexent/sync_dept_kb.sh 补齐）"
       NX nexent-config python /tmp/install_scene_agents.py --email "$DEMAIL" --follow "$EMAIL" $RESET >/dev/null \
         || { warn "$DNAME：场景智能体安装失败"; FAILED=1; }
-      echo "  已开通：本部门租户、法规知识库、部门级 MCP、场景智能体"
+      echo "  已开通：本部门租户、公共法规库、本部门资料库、部门级 MCP、场景智能体"
       IFS='
 '
     done

@@ -194,6 +194,7 @@ export function LineTrend({ labels, series, height = 220 }: {
     ro.observe(box.current)
     return () => ro.disconnect()
   }, [])
+  const fmt = (v: number) => (Number.isInteger(v) ? String(v) : v.toLocaleString('zh-CN', { maximumFractionDigits: 2 }))
   const padL = 30, padR = 14, padT = 10, padB = 24
   const iw = w - padL - padR, ih = height - padT - padB
   const peak = Math.max(1, ...series.flatMap((x) => x.values))
@@ -214,13 +215,13 @@ export function LineTrend({ labels, series, height = 220 }: {
         {series.map((s) => (
           <span key={s.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#475569' }}>
             <i style={{ width: 14, height: 2, borderRadius: 2, background: s.color, display: 'inline-block' }} />{s.label}
-            <b style={{ color: '#0f172a', fontWeight: 600 }}>{s.values.reduce((a, b) => a + b, 0)}</b>
+            <b style={{ color: '#0f172a', fontWeight: 600 }}>{fmt(s.values.reduce((a, b) => a + b, 0))}</b>
           </span>
         ))}
       </div>
       <div ref={box} style={{ position: 'relative', height }} onMouseMove={(e) => move(e.clientX)} onMouseLeave={() => setAt(null)}>
         <svg width={w} height={height} style={{ display: 'block' }} role="img"
-          aria-label={series.map((s) => `${s.label}共 ${s.values.reduce((a, b) => a + b, 0)}`).join('，')}>
+          aria-label={series.map((s) => `${s.label}共 ${fmt(s.values.reduce((a, b) => a + b, 0))}`).join('，')}>
           {ticks.map((t) => (
             <g key={t}>
               <line x1={padL} x2={w - padR} y1={y(t)} y2={y(t)} stroke={t === 0 ? '#d5dbe5' : '#eef1f5'} />
@@ -249,7 +250,7 @@ export function LineTrend({ labels, series, height = 220 }: {
             {series.map((s) => (
               <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, lineHeight: 1.7 }}>
                 <i style={{ width: 8, height: 8, borderRadius: 2, background: s.color, display: 'inline-block' }} />
-                <span style={{ color: '#475569', flex: 1 }}>{s.label}</span><b style={{ color: '#0f172a' }}>{s.values[at]}</b>
+                <span style={{ color: '#475569', flex: 1 }}>{s.label}</span><b style={{ color: '#0f172a' }}>{fmt(s.values[at])}</b>
               </div>
             ))}
           </div>

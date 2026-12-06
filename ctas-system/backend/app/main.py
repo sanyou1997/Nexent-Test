@@ -22,7 +22,7 @@ from app.slowlog import SlowRequestMiddleware
 from app.routers import (auth, users, regulations, qa, documents, auditlog, ocr, asr, transcripts, bank, verify,
                          trials, supervise, alerts, datasets, appeals, system, historical_reports,
                          nexent, recognition, workbench, trial_materials, trial_admin, departments,
-                         admin_console, llm_resources, office)
+                         admin_console, llm_resources, office, casekit, dept_kb)
 
 install_tenancy()  # 部门隔离：ORM 统一过滤 + 新建记录自动归属
 
@@ -99,7 +99,7 @@ for r in (auth.router, users.router, regulations.router, qa.router, documents.ro
           supervise.router, alerts.router, datasets.router, appeals.router, system.router,
           historical_reports.router, nexent.router, recognition.router, workbench.router,
           trial_materials.router, trial_admin.dashboard, trial_admin.router, departments.router,
-          admin_console.router, llm_resources.router, office.router):
+          admin_console.router, llm_resources.router, office.router, casekit.router, dept_kb.router):
     app.include_router(r)
 
 @app.get("/api/health")

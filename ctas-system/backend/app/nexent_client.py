@@ -52,6 +52,7 @@ SCENES: dict[str, tuple[str, str, str]] = {
     "analysis": ("研判分析", "审理协审、类案比对等需要推理的分析（经数据凭证只取本部门数据）", "ctas_analyst"),
     "doc_assist": ("文书助手", "文书起草、文书校验页的对话操作：查模板、按要素起草、校验、核对法规引用", "ctas_doc_assistant"),
     "data_assist": ("数据分析助手", "资金流水分析、数据碰撞页的对话操作：流水筛查、碰撞试算、命中查询", "ctas_data_assistant"),
+    "casekit_assist": ("办案技能包", "办案技能包页的对话操作：查询银行流水批量转换结果（两两转账、共同对手、账户、存取现）与人物关系", "casekit_skillpack"),
     "ocr_assist": ("材料识别助手", "材料识别页的对话操作：整理识别文本、提取要素、归纳要点（只处理用户附带的识别结果）", "ctas_ocr_assistant"),
     "asr_assist": ("录音转写助手", "录音转写页的对话操作：查转写稿、整理纪要与要点、时间线、矛盾点", "ctas_asr_assistant"),
 }

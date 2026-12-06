@@ -20,8 +20,11 @@ BASE = os.getenv("OFFICE_SERVICE_URL", "http://office-service:8098").rstrip("/")
 
 
 def _dept(db: Session):
+    """下载 / 预览必须落到某个部门：没有部门的账号一律拒绝（不能带空部门去取别人的产物）。"""
     scope = tenancy.current_scope(db)
-    return scope.dept_id if scope else None
+    if not scope or not scope.dept_id:
+        raise HTTPException(403, "文件不存在或无权访问")
+    return scope.dept_id
 
 
 def _fetch(path: str, dept):

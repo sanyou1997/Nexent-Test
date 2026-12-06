@@ -338,6 +338,48 @@ class BankStatement(DeptOwned, Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class CaseKitBatch(DeptOwned, Base):
+    """办案技能包的一次批量转换（银行流水 / 微信 / 话单）。
+
+    上传原件、各结果表与结果 Excel 放在 data/casekit/<id>/，只经由本记录访问（按部门隔离）。"""
+    __tablename__ = "casekit_batches"
+    id = Column(Integer, primary_key=True)
+    kind = Column(String(20), default="bank", index=True)   # bank / wechat / cdr
+    name = Column(String(120), default="")
+    status = Column(String(20), default="排队中")            # 排队中 / 转换中 / 完成 / 失败
+    progress = Column(Integer, default=0)
+    stage = Column(String(200), default="")
+    error = Column(String(500), default="")
+    files = Column(JSON, default=list)                      # 每个文件的识别结果
+    summary = Column(JSON, default=dict)                    # 汇总数字、各表行数、人员列表
+    created_by = Column(Integer, ForeignKey("users.id"))
+    created_at = Column(DateTime, default=datetime.utcnow)
+    finished_at = Column(DateTime, nullable=True)
+
+
+
+class DeptKbDoc(DeptOwned, Base):
+    """部门资料库：本部门上传的工作资料（制度、指引、典型案例、会议纪要等），只对本部门可见。
+
+    平台是主本；部门租户模式下由 docker/nexent/sync_dept_kb.sh 同步进本部门 Nexent 租户的「本部门资料库」，
+    与公共法规库一起供本部门智能体检索（见 app/dept_kb.py）。原件放在 data/dept_kb/<部门 id>/，只经由本记录访问。"""
+    __tablename__ = "dept_kb_docs"
+    id = Column(Integer, primary_key=True)
+    title = Column(String(200), nullable=False)
+    category = Column(String(30), default="其他")
+    filename = Column(String(255), default="")       # 原件文件名
+    stored = Column(String(255), default="")         # 原件在 data/dept_kb/ 下的相对路径
+    size = Column(Integer, default=0)
+    text = Column(Text, default="")                  # 抽取的正文（同步与检索用）
+    chars = Column(Integer, default=0)
+    sha = Column(String(64), default="", index=True)  # 原件内容哈希：同一部门内去重
+    in_kb = Column(Boolean, default=True)            # 是否进入本部门智能体检索
+    note = Column(String(300), default="")           # 抽取说明（引擎、页数等）
+    uploaded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    uploader_name = Column(String(64), default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
 class Case(DeptGrantable, Base):
     """案管（案件监督管理）：问题线索 / 案件台账。
     是信访→办案→审理之间的总调度台；线索可来自信访一键转入、巡视移交、审计移交等。"""

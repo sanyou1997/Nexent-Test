@@ -70,10 +70,12 @@ MODULES: list[dict] = [
     {"key": "verify", "label": "文书校验", "group": "文书工具", "kind": "tool"},
     {"key": "bank", "label": "资金流水分析", "group": "数据分析", "kind": "tool"},
     {"key": "supervise", "label": "数据碰撞", "group": "数据分析", "kind": "tool"},
+    {"key": "casekit", "label": "办案技能包", "group": "数据分析", "kind": "tool"},
     {"key": "agents", "label": "智能体中心", "group": "知识与智能", "kind": "knowledge"},
     {"key": "office", "label": "办公专区", "group": "知识与智能", "kind": "base"},
     {"key": "qa", "label": "法规问答", "group": "知识与智能", "kind": "knowledge"},
     {"key": "regulations", "label": "法规库", "group": "知识与智能", "kind": "knowledge"},
+    {"key": "dept-kb", "label": "本部门资料库", "group": "知识与智能", "kind": "knowledge"},
     {"key": "historical-reports", "label": "历史报告库", "group": "知识与智能", "kind": "knowledge"},
     {"key": "departments", "label": "部门与权限", "group": "系统管理", "kind": "system"},
     {"key": "users", "label": "用户管理", "group": "系统管理", "kind": "system"},
@@ -103,10 +105,12 @@ API_MODULES: dict[str, set[str]] = {
     "verify": {"verify", "documents"},
     "bank": {"bank"},
     "supervise": {"supervise"},
+    "casekit": {"casekit"},
     "datasets": {"supervise"},
     "alerts": {"supervise"},
     "qa": {"qa"},
     "historical-reports": {"historical-reports", "trials"},
+    "dept-kb": {"dept-kb"},
 }
 ADMIN_ONLY_APIS = {"audit", "admin", "llm-resources"}
 # 审理数据接口：查看账号（委领导、平台管理员）只能读；列出的 POST 只做核对计算，不改数据
@@ -128,7 +132,18 @@ DEFAULT_DEPTS = [
      "description": "只看得到本室上传的材料及其识别、分析、生成结果。"},
     {"code": "AJSL", "name": "案件审理室", "sort": 50,
      "description": "办理审理辅助（统计面板、台账、送审材料、申诉复查、数据管理）；委领导与平台管理员只读查看本室审理数据。"},
+    # 按业务板块补齐的部门（2026-12）：开通哪些模块由平台管理员在「部门与权限」中调整
+    {"code": "XFS", "name": "信访室", "sort": 60,
+     "description": "智慧信访：信访件识别、要素抽取、疑似重复比对与受理质检。只看得到本室上传的材料及其处理结果。"},
+    {"code": "AJGL", "name": "案件监督管理室", "sort": 70,
+     "description": "智慧案管：线索台账校验、程序时限提示、文书校核与质量评查辅助。只看得到本室上传的材料及其处理结果。"},
+    {"code": "DFZF", "name": "党风政风监督室", "sort": 80,
+     "description": "智慧党风：报表勾稽与口径校验、监督清单、谈话提纲与通报草稿。只看得到本室上传的材料及其处理结果。"},
+    {"code": "XCB", "name": "巡察工作办公室", "sort": 90,
+     "description": "智慧巡察：调阅资料检索、谈话要点梳理、问题底稿与报告初稿辅助。只看得到本室上传的材料及其处理结果。"},
 ]
+BUSINESS_DEPTS = ("XFS", "AJGL", "DFZF", "XCB")   # 2026-12 新增的业务部门（已有平台升级时补建演示账号）
+BUSINESS_DEPTS_KEY = "business_depts"
 TRIAL_DEPT = "AJSL"                   # 审理数据归属部门
 NAMES = {d["code"]: d["name"] for d in DEFAULT_DEPTS}
 DEMO_DEPT = "SC"                      # 演示数据（示范案件、演示数据集等）归属部门
@@ -142,6 +157,8 @@ LEGACY_DESCRIPTIONS = {
 }
 LAYOUT_KEY, LAYOUT = "dept_layout", "v3-tools"
 TRIAL_OFFICE_KEY, TRIAL_OFFICE = "trial_office", "v1"    # 审理辅助收归案件审理室（一次性迁移）
+DEPT_KB_KEY = "dept_kb_module"        # 新增「本部门资料库」模块：已有业务部门一并开通（一次性，之后由管理员调整）
+CASEKIT_KEY = "casekit_module"        # 新增「办案技能包」模块：已开通资金流水分析的部门一并开通（一次性）
 OLD_SYS_DESCRIPTION = "平台管理员所在部门：维护账号、部门、法规库与平台共享模板；看不到各部门的数据。"
 
 # 子表随父记录归属（新建时与回填共用）
@@ -578,13 +595,14 @@ def _migrate_trial_office(db: Session, by_code: dict[str, int]) -> dict:
     return {k: v for k, v in info.items() if v}
 
 
-def _ensure_accounts(db: Session, by_code: dict[str, int]) -> int:
+def _ensure_accounts(db: Session, by_code: dict[str, int], codes: tuple[str, ...] | None = None) -> int:
+    """建缺少的演示账号；codes 给定时只建这些部门的账号（不重建管理员删掉的其他账号）。"""
     from app.security import hash_password
     from app.seed import USERS
     have = {u.username for u in db.query(User).all()}
     added = 0
     for username, pwd, real_name, role, code in USERS:
-        if username in have:
+        if username in have or (codes is not None and code not in codes) or code not in by_code:
             continue
         db.add(User(username=username, password_hash=hash_password(pwd), real_name=real_name, role=role,
                     dept_id=by_code.get(code)))
@@ -680,6 +698,34 @@ def bootstrap(db: Session) -> dict:
             db.rollback()
             log.exception("trial office migration failed")
             info["trial_office_error"] = f"{type(e).__name__}: {str(e)[:200]}"
+    if db.get(PlatformMeta, CASEKIT_KEY) is None:
+        n = 0
+        for d in db.query(Department).all():
+            mods = list(d.modules or [])
+            if "bank" in mods and "casekit" not in mods:
+                d.modules = mods + ["casekit"]
+                touch(d)
+                n += 1
+        db.add(PlatformMeta(key=CASEKIT_KEY, value="v1", updated_at=datetime.utcnow()))
+        db.commit()
+        info["casekit_module"] = n
+    if db.get(PlatformMeta, DEPT_KB_KEY) is None:
+        n = 0
+        for d in db.query(Department).filter(Department.is_system.is_(False)).all():
+            mods = list(d.modules or [])
+            if "dept-kb" not in mods:
+                d.modules = mods + ["dept-kb"]
+                touch(d)
+                n += 1
+        db.add(PlatformMeta(key=DEPT_KB_KEY, value="v1", updated_at=datetime.utcnow()))
+        db.commit()
+        info["dept_kb_module"] = n
+    if db.get(PlatformMeta, BUSINESS_DEPTS_KEY) is None:
+        # 一次性：已有平台升级后，新增的业务部门（_ensure_depts 已建）补上演示账号
+        by_code = {d.code: d.id for d in db.query(Department).all()}
+        info["business_accounts"] = _ensure_accounts(db, by_code, BUSINESS_DEPTS)
+        db.add(PlatformMeta(key=BUSINESS_DEPTS_KEY, value="v1", updated_at=datetime.utcnow()))
+        db.commit()
     return {k: v for k, v in info.items() if v}
 
 

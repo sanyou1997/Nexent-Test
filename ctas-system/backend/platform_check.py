@@ -432,7 +432,20 @@ with TestClient(app) as c:
         r = up(c, "/api/regulations/ingest", "03_法规与知识库/纪检监察信访举报工作规范_样本语料.md", A, data={"category": "业务工作规范"})
         n = r.json().get("article_count") if ok(r) else None
         nreg = len(lst.json()) if ok(lst) and isinstance(lst.json(), list) else (lst.json().get("total") if ok(lst) else lst.status_code)
-        return grade(ok(lst) and ok(arts) and (n or 0) >= 16), f"法规 {nreg} 部；条文检索 {arts.status_code}；语料入库 {n} 条"
+        # 样本语料入库后删掉：它按「现行有效」入库，留着会进入知识库导出，后面的检查（knowledge_base 成品比对）会对不上
+        from app.database import SessionLocal
+        from app.models import Regulation, RegulationArticle
+        from app.rag import retrieve
+        db = SessionLocal()
+        try:
+            for reg in db.query(Regulation).filter(Regulation.title == "纪检监察信访举报工作规范（试行）").all():
+                db.query(RegulationArticle).filter(RegulationArticle.regulation_id == reg.id).delete()
+                db.delete(reg)
+            db.commit()
+        finally:
+            db.close()
+        retrieve.invalidate_corpus()
+        return grade(ok(lst) and ok(arts) and (n or 0) >= 16), f"法规 {nreg} 部；条文检索 {arts.status_code}；语料入库 {n} 条（检查后删除）"
     run("法规库", "浏览 / 检索 / 语料入库", f_regs)
 
     def f_regs_restart():

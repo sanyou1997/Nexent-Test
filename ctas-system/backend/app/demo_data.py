@@ -3,6 +3,8 @@
 数据来源（scripts/export_demo_fixtures.py 导出，随代码版本化）：
 - fixtures/regulations.json：法规库（2026-11-26 按共产党员网 / 新华网 / 人民网官方全文逐条核对；现行有效 19 部，加带标注的
   业务指引 5 部、待核对 2 部、参考资料 2 部，共 28 部参与问答与知识库；不完整的 1997 年《刑法》不参与）；
+- fixtures/regulations_ccdi.json：客户提供的中央纪委国家监委网站党纪法规库全文中，经 2026-12-04 有效性核对为现行有效、
+  平台尚未收录的 95 部（党内法规、国家法律、规范性文件），启动时一次性补入（ensure_ccdi）；
 - fixtures/showcase.json：审理示范案件（李某已执行报结、赵某已报告、王某独立建档）及其送审材料、文书、人员档案；
   示范案件归案件审理室，演示数据集归演示部门（审查调查室），其他部门看不到。
 
@@ -178,6 +180,47 @@ def ensure_guides(db: Session) -> int:
     return n
 
 
+CCDI_KEY, CCDI_VER = "kb_ccdi", "v1"
+
+
+def ensure_ccdi(db: Session) -> int:
+    """一次性：补入客户法规包里核对为现行有效、平台法规库还没有的法规（fixtures/regulations_ccdi.json）。
+
+    来源是中央纪委国家监委网站党纪法规库导出的全文（2026-12-04 有效性核对，建议用途「问答库 + 清风智鉴」），
+    已拆到条（意见、决定、通知类按段）。平台已有的同一部法规（按简称判断，如「中组部 人社部《X》」与「X」）
+    保留平台精校文本，不覆盖。新库和已有库都走这里；每个版本只执行一次，之后由管理员在法规库维护。"""
+    from app.kb_export import same_law
+    meta = db.get(M.PlatformMeta, CCDI_KEY)
+    if meta is not None and meta.value == CCDI_VER:
+        return 0
+    data = _load("regulations_ccdi.json")
+    have = [t for (t,) in db.query(M.Regulation.title).all()]
+    n = 0
+    for r in data.get("regulations") or []:
+        if not r.get("articles") or any(same_law(t, r["title"]) for t in have):
+            continue
+        reg = M.Regulation(**{k: v for k, v in _coerce(M.Regulation, r).items() if k != "id"})
+        db.add(reg)
+        db.flush()
+        for a in r["articles"]:
+            text = f"{a.get('chapter') or ''} {a['article_no']} {a['content']}"
+            db.add(M.RegulationArticle(regulation_id=reg.id, chapter=(a.get("chapter") or "")[:100],
+                                       article_no=a["article_no"][:30], content=a["content"],
+                                       tf_vector=embeddings.embed_local(text)))
+        have.append(r["title"])
+        n += 1
+    if meta is None:
+        db.add(M.PlatformMeta(key=CCDI_KEY, value=CCDI_VER))
+    else:
+        meta.value = CCDI_VER
+    db.commit()
+    if n:
+        from app.rag import retrieve
+        retrieve.invalidate_corpus()
+        log.info("法规库补入党纪法规库法规 %d 部", n)
+    return n
+
+
 def _trial_dept(db: Session) -> int | None:
     """审理示范案件归属部门（案件审理室）。"""
     from app.tenancy import TRIAL_DEPT, dept_id_by_code
@@ -325,6 +368,10 @@ def run(db: Session) -> dict:
         out["kb_guides"] = ensure_guides(db)
     except Exception as e:
         db.rollback(); log.exception("ensure guides failed: %s", e)
+    try:
+        out["kb_ccdi"] = ensure_ccdi(db)
+    except Exception as e:
+        db.rollback(); log.exception("ensure ccdi regulations failed: %s", e)
     try:
         out["showcase_trials"] = load_showcase(db)
     except Exception as e:

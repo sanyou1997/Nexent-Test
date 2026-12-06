@@ -39,5 +39,6 @@ numpy>=1.26
 # 银行流水清洗分析
 pandas>=2.0
 openpyxl>=3.1
+xlrd>=2.0  # 办案技能包：读取老式 .xls 银行流水
 # 打包部署
 pyinstaller>=6.0

@@ -6,7 +6,7 @@ import {
   SafetyCertificateOutlined, AuditOutlined, TeamOutlined, ApiOutlined, RobotOutlined, LogoutOutlined,
   MenuFoldOutlined, MenuUnfoldOutlined, UserOutlined, DownOutlined, ScanOutlined,
   ExperimentOutlined, BankOutlined, HistoryOutlined, ClusterOutlined, LockOutlined, DatabaseOutlined,
-  ControlOutlined, DeploymentUnitOutlined, FileWordOutlined,
+  ControlOutlined, DeploymentUnitOutlined, FileWordOutlined, ToolOutlined, FolderOpenOutlined,
 } from '@ant-design/icons'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth, ROLE_NAMES, canUseModule } from '../auth'
@@ -50,6 +50,7 @@ const NAV: NavGroup[] = [
     key: 'ana', label: '数据分析', items: [
       { key: '/bank', label: '资金流水分析', icon: <BankOutlined /> },
       { key: '/supervise', label: '数据碰撞', icon: <ExperimentOutlined /> },
+      { key: '/casekit', label: '办案技能包', icon: <ToolOutlined /> },
     ],
   },
   {
@@ -58,6 +59,7 @@ const NAV: NavGroup[] = [
       { key: '/office', label: '办公专区', icon: <FileWordOutlined /> },
       { key: '/qa', label: '法规问答', icon: <QuestionCircleOutlined /> },
       { key: '/regulations', label: '法规库', icon: <BookOutlined /> },
+      { key: '/dept-kb', label: '本部门资料库', icon: <FolderOpenOutlined /> },
       { key: '/historical-reports', label: '历史报告库', icon: <HistoryOutlined /> },
     ],
   },

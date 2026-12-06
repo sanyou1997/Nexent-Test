@@ -232,7 +232,8 @@ def _fmt_day(dt) -> str:
 
 
 # 可在其页面内发起对话、并附带上下文的对象（都受部门范围限制：别的部门的对象一律「不存在」）
-SUBJECT_KINDS = {"trial": "审理事项", "document": "文书", "bank": "资金流水", "transcript": "录音转写"}
+SUBJECT_KINDS = {"trial": "审理事项", "document": "文书", "bank": "资金流水", "transcript": "录音转写",
+                 "casekit": "办案技能包批次"}
 
 
 def _document_context(db: Session, did: int) -> dict:
@@ -270,6 +271,28 @@ def _bank_context(db: Session, bid: int) -> dict:
     return {"kind": "bank", "id": b.id, "title": b.filename[:80], "text": text, "chars": len(text)}
 
 
+def _casekit_context(db: Session, bid: int) -> dict:
+    from app.models import CaseKitBatch
+    b = db.get(CaseKitBatch, bid)
+    if not b:
+        raise HTTPException(404, "办案技能包批次不存在")
+    s = b.summary or {}
+    lines = [
+        "【当前办案技能包批次（由纪检监察业务平台提供，仅供本次对话使用）】",
+        f"batch_id：{b.id}；名称：{b.name}；类型：银行流水；状态：{b.status}；文件 {len(b.files or [])} 个；"
+        f"有效 {s.get('rows', 0)} 笔（剔除重复 {s.get('dup', 0)} 笔）；交易日期 {s.get('date_min') or '—'} 至 {s.get('date_max') or '—'}",
+    ]
+    persons = s.get("persons") or []
+    if persons:
+        lines.append("本方户名：" + "；".join(f"{p['name']}（{p['rows']} 笔，转入 {p['in']:,.2f} 元，转出 {p['out']:,.2f} 元）"
+                                         for p in persons[:20]))
+    if b.status == "完成":
+        lines.append(f"两两转账组合 {s.get('pairs', 0)} 个，共同对手 {s.get('common', 0)} 个，存取现 {s.get('cash_rows', 0)} 笔，"
+                     f"相同收支组合 {s.get('same', 0)} 个。具体数据用 query_casekit_table / casekit_relations（batch_id 如上）查询。")
+    text = "\n".join(lines)
+    return {"kind": "casekit", "id": b.id, "title": (b.name or "")[:80], "text": text, "chars": len(text)}
+
+
 def _transcript_context(db: Session, tid: int) -> dict:
     from app.models import Transcript
     t = db.get(Transcript, tid)
@@ -296,6 +319,8 @@ def build_context(db: Session, kind: str, sid: int) -> dict:
         return _bank_context(db, sid)
     if kind == "transcript":
         return _transcript_context(db, sid)
+    if kind == "casekit":
+        return _casekit_context(db, sid)
     raise HTTPException(400, f"不支持的业务对象类型：{kind}")
 
 
@@ -758,8 +783,9 @@ async def chat(body: ChatIn, user: User = Depends(get_current_user), db: Session
     if kind and kind not in SUBJECT_KINDS:
         raise HTTPException(400, f"不支持的业务对象类型：{kind}")
     if kind and sid:
-        from app.models import BankStatement, Transcript
-        if not db.get({"trial": Trial, "document": Document, "bank": BankStatement, "transcript": Transcript}[kind], sid):
+        from app.models import BankStatement, CaseKitBatch, Transcript
+        if not db.get({"trial": Trial, "document": Document, "bank": BankStatement, "transcript": Transcript,
+                       "casekit": CaseKitBatch}[kind], sid):
             raise HTTPException(404, f"{SUBJECT_KINDS[kind]}不存在")
     if not sid:
         kind = ""

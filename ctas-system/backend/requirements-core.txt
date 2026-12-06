@@ -28,6 +28,7 @@ python-dotenv>=1.0
 python-multipart>=0.0.9
 pandas>=2.0
 openpyxl>=3.1
+xlrd>=2.0  # 办案技能包：读取老式 .xls 银行流水
 # PDF 解析（petitions/parse、档案原文对照）：pypdfium2 渲染 + pypdf 取文本
 # 缺失时接口返回 422「PDF 解析失败：No module named 'pypdfium2'」
 pypdfium2>=4.0

@@ -99,7 +99,9 @@ def _agent_query(question: str, hits: list[dict], weak: bool) -> str:
                       for h in hits)
     hint = ("平台本地检索的候选条款相关度较低，仅供参考，请以知识库检索结果为准" if weak
             else "平台法规库检索到的候选条款（可结合知识库检索补充，引用前请核对原文）")
-    return f"{SYSTEM_PROMPT}\n\n问题：{question}\n\n{hint}：\n{ctx or '（无）'}"
+    scope = ("如问题与党纪法规、纪检监察业务无关（如订票、订酒店、闲聊），只需简要说明不属于法规问答范围，"
+             "不要罗列或引用下面的候选条款。")
+    return f"{SYSTEM_PROMPT}{scope}\n\n问题：{question}\n\n{hint}：\n{ctx or '（无）'}"
 
 
 @router.post("/ask-stream")

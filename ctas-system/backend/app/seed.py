@@ -15,6 +15,11 @@ USERS = [
     ("jc3", "Jc3@123456", "第三监督检查室·郑干事", "staff", "JC3"),
     ("scdc", "Sc@123456", "审查调查室·陈干事", "staff", "SC"),
     ("shenli", "Sl@123456", "审理室·赵科长", "staff", "AJSL"),
+    # 按业务板块新增的部门（用户名避开 v2 的 xinfang / banan 旧账号）
+    ("xfs", "Xfs@123456", "信访室·孙干事", "staff", "XFS"),
+    ("ajgl", "Ajgl@123456", "案件监督管理室·钱干事", "staff", "AJGL"),
+    ("dfzf", "Dfzf@123456", "党风政风监督室·李干事", "staff", "DFZF"),
+    ("xcb", "Xcb@123456", "巡察工作办公室·王干事", "staff", "XCB"),
 ]
 
 TEMPLATES = [

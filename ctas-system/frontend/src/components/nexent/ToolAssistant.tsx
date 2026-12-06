@@ -9,7 +9,7 @@ import {
 } from '../../api/nexent'
 
 /** 工具页的对话式操作：材料识别助手、录音转写助手、文书助手（文书起草 / 文书校验）、数据分析助手（资金流水 / 数据碰撞）。 */
-export type AssistScene = 'doc_assist' | 'data_assist' | 'ocr_assist' | 'asr_assist'
+export type AssistScene = 'doc_assist' | 'data_assist' | 'ocr_assist' | 'asr_assist' | 'casekit_assist'
 export interface PageContext { label: string; text: string }
 
 const META: Record<AssistScene, { title: string; agent: string; hint: string }> = {
@@ -20,6 +20,10 @@ const META: Record<AssistScene, { title: string; agent: string; hint: string }> 
   data_assist: {
     title: '数据分析助手', agent: 'ctas_data_assistant',
     hint: '用对话分析本部门的数据：筛查资金流水（对手方、摘要、金额、方向），在数据集之间试算碰撞、查看命中。结果只是线索提示，以页面数据为准。',
+  },
+  casekit_assist: {
+    title: '办案技能包', agent: 'casekit_skillpack',
+    hint: '用对话查询本部门导入的银行流水转换结果：两两转账、共同对手、各账户余额、存取现、相同收支、每月资金走势，以及某人的资金关系。结果只是数据整理与线索提示，以原始流水为准。',
   },
   ocr_assist: {
     title: '材料识别助手', agent: 'ctas_ocr_assistant',

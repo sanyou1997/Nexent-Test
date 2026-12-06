@@ -8,6 +8,7 @@ import TrialDashboard from './pages/TrialDashboard'
 import TrialData from './pages/TrialData'
 import Documents from './pages/Documents'
 import Regulations from './pages/Regulations'
+import DeptKb from './pages/DeptKb'
 import Audit from './pages/Audit'
 import Users from './pages/Users'
 import Transcripts from './pages/Transcripts'
@@ -15,6 +16,7 @@ import Bank from './pages/Bank'
 import Verify from './pages/Verify'
 import Ocr from './pages/Ocr'
 import Supervise from './pages/Supervise'
+import CaseKit from './pages/CaseKit'
 import CtasMaterials from './pages/CtasMaterials'
 import HistoricalReports from './pages/HistoricalReports'
 import AgentCenter from './pages/AgentCenter'
@@ -64,11 +66,13 @@ const ROUTES: [string, React.ReactNode][] = [
   // 数据分析
   ['bank', <Bank />],
   ['supervise', <Supervise />],
+  ['casekit', <CaseKit />],
   // 知识与智能
   ['agents', <AgentCenter />],
   ['office', <OfficeZone />],
   ['qa', <QA />],
   ['regulations', <Regulations />],
+  ['dept-kb', <DeptKb />],
   ['historical-reports', <HistoricalReports />],
   // 系统管理
   ['admin-console', <AdminConsole />],

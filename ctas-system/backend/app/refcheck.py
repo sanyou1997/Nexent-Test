@@ -32,19 +32,17 @@ def _norm_no(no: str) -> int:
 
 
 def _law_index(db: Session) -> dict[str, list[tuple[int, str]]]:
-    """{归一化法规名: [(article_id, article_no)]}，同时含全称与去括注基名。"""
+    """{归一化法规名: [(article_id, article_no)]}，同时含全称与简称（「中共中央印发《X条例》」也按「X条例」收）。"""
+    from app.kb_export import short_name
     idx: dict[str, list[tuple[int, str]]] = {}
-    regs = db.query(Regulation).all()
-    for reg in regs:
-        full = _norm_law(reg.title)
-        base = full
-        arts = db.query(RegulationArticle).filter(
-            RegulationArticle.regulation_id == reg.id).all()
-        pairs = [(a.id, a.article_no or "") for a in arts]
-        if full:
-            idx.setdefault(full, []).extend(pairs)
-        if base and base != full:
-            idx.setdefault(base, []).extend(pairs)
+    pairs_of: dict[int, list[tuple[int, str]]] = {}
+    for aid, rid, no in db.query(RegulationArticle.id, RegulationArticle.regulation_id, RegulationArticle.article_no):
+        pairs_of.setdefault(rid, []).append((aid, no or ""))
+    for reg in db.query(Regulation).all():
+        pairs = pairs_of.get(reg.id, [])
+        for key in {_norm_law(reg.title), _norm_law(short_name(reg.title))}:
+            if key:
+                idx.setdefault(key, []).extend(pairs)
     return idx
 
 
@@ -70,11 +68,11 @@ def check_refs(db: Session, refs: list[dict]) -> list[dict]:
         key = _norm_law(law)
         cands = idx.get(key)
         if not cands:
-            # 退一步：模糊匹配（法规名互相包含，如"监察法" vs "监察法实施条例"）
-            for k, v in idx.items():
-                if k and (k in key or key in k):
-                    cands = v
-                    break
+            # 退一步：模糊匹配（法规名互相包含，如「监察法」vs「中华人民共和国监察法」）。取长度最接近的那部：
+            # 曾取第一个命中，《监察法》会落到排在前面的《监察法实施条例》上
+            hits = [k for k in idx if k and (k in key or key in k)]
+            if hits:
+                cands = idx[min(hits, key=lambda k: (abs(len(k) - len(key)), k))]
         if not cands:
             item["reason"] = "该法规尚未收录到法规库（可补录后自动校验）"
             out.append(item)

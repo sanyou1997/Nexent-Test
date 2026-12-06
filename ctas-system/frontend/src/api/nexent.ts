@@ -68,9 +68,9 @@ export interface ChatRequest {
 }
 
 /** 发起会话所在的业务对象（首轮可附带其上下文）：审理事项 / 文书 / 资金流水。 */
-export type SubjectKind = 'trial' | 'document' | 'bank' | 'transcript'
+export type SubjectKind = 'trial' | 'document' | 'bank' | 'transcript' | 'casekit'
 export interface Subject { kind: SubjectKind; id: number; title?: string }
-export const SUBJECT_LABEL: Record<SubjectKind, string> = { trial: '本案', document: '本文书', bank: '本流水', transcript: '本转写稿' }
+export const SUBJECT_LABEL: Record<SubjectKind, string> = { trial: '本案', document: '本文书', bank: '本流水', transcript: '本转写稿', casekit: '本批次' }
 
 /* ---------- 状态 / 智能体列表：模块级缓存，多处组件共用一次请求 ---------- */
 
