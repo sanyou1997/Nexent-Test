@@ -94,6 +94,9 @@ services:
       DATABASE_URL: postgresql+psycopg://ctas:${CTAS_DB_PASSWORD}@ctas-db:5432/ctas
       CTAS_MCP_TOKEN: ${CTAS_MCP_TOKEN:?请在 ctas-system/.env 中设置 CTAS_MCP_TOKEN}
       CTAS_MCP_PORT: "8097"
+      CTAS_CASEKIT_DIR: /app/platform-data/casekit
+    volumes:
+      - ctas-data:/app/platform-data:ro   # 只读：办案技能包的结果表（智能体查询用）
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8097/healthz',timeout=3)"]
       interval: 15s

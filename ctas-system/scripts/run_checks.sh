@@ -4,7 +4,8 @@
 #   2) 把 testdata/ 拷入 ctas 容器，分别运行 platform_check.py（全模块）、ctas_selfcheck.py（审理引擎 107 项）
 #      与 tenancy_check.py（部门隔离：部门布局 / 业务模块下线 / 各工具数据与过程结果隔离 / 共享内容只读 / 数据凭证）
 #   3) 删除克隆库；结果 JSON 拷回 scripts/platform_check.json
-# 用法：sh scripts/run_checks.sh [platform|selfcheck|tenancy|stability|all]（默认 all）
+#      以及 casekit_check.py（办案技能包：银行流水批量转换 / 结果表 / Excel / 星链云图 / 智能体工具 / 隔离 / 30 万行耗时）
+# 用法：sh scripts/run_checks.sh [platform|selfcheck|tenancy|stability|casekit|all]（默认 all）
 # 说明：检查会真实调用 OCR / ASR / Nexent 场景智能体（产生少量 Nexent 会话与调用记录），耗时约 5–10 分钟。
 set -e
 WHAT="${1:-all}"
@@ -51,6 +52,7 @@ docker cp "$ROOT/backend/platform_check.py" ctas:/app/platform_check.py
 docker cp "$ROOT/backend/ctas_selfcheck.py" ctas:/app/ctas_selfcheck.py
 docker cp "$ROOT/backend/tenancy_check.py" ctas:/app/tenancy_check.py
 docker cp "$ROOT/backend/stability_check.py" ctas:/app/stability_check.py
+docker cp "$ROOT/backend/casekit_check.py" ctas:/app/casekit_check.py
 if [ -d "$ROOT/knowledge_base" ]; then
   $X docker exec ctas rm -rf /tmp/kb_snapshot
   (cd "$ROOT" && tar -cf - knowledge_base) | $X docker exec -i ctas sh -c 'mkdir -p /tmp/kb_snapshot && tar -C /tmp/kb_snapshot -xf -'
@@ -75,5 +77,10 @@ if [ "$WHAT" = all ] || [ "$WHAT" = stability ]; then
   echo "[+] 对话稳定性自检 ..."
   OUT=$($X docker exec -w /app ctas sh -c 'DATABASE_URL="${DATABASE_URL%/ctas}/ctas_check" python stability_check.py' 2>&1) || RC=1
   echo "$OUT" | grep -E "^\[FAIL\]|自检|Error" || true
+fi
+if [ "$WHAT" = all ] || [ "$WHAT" = casekit ]; then
+  echo "[+] 办案技能包自检 ..."
+  OUT=$($X docker exec -w /app ctas sh -c 'DATABASE_URL="${DATABASE_URL%/ctas}/ctas_check" python casekit_check.py' 2>&1) || RC=1
+  echo "$OUT" | grep -E "^\[FAIL\]|大数据量|自检|Error" || true
 fi
 exit $RC

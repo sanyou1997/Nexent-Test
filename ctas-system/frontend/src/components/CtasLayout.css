@@ -618,3 +618,6 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 14px; }
   .cx-adm-perf, .cx-adm-gate { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .cx-adm .ant-alert .cx-muted { color: var(--cx-text-2); }
+
+/* 办案技能包：共同对手清单按组隔行底色（与导出 Excel 一致） */
+.cx-band > td { background: #f6f9fc; }

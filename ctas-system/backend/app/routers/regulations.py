@@ -37,6 +37,19 @@ def kb_sync_status(db: Session = Depends(get_db), user: User = Depends(get_curre
     return kb_sync.status(db)
 
 
+@router.post("/kb-sync/request")
+def kb_sync_request(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+    """请求把法规库同步到全部 Nexent 租户（平台租户 + 各部门租户）。
+
+    平台进程无权直接写 Nexent 知识库：这里只登记请求，由部署机上的定时同步
+    （sync_regulations_kb.sh --all --if-needed）在下一轮执行，执行后自动清除请求。"""
+    from app import kb_sync
+    req = kb_sync.request_sync(user.real_name or user.username)
+    audit.write_log(db, user.id, user.username, action="regulation_kb_sync_request", resource_type="regulation",
+                    resource_id="kb", detail={"at": req["at"]})
+    return {"ok": True, "request": {"at": req["at"], "by": req["by"], "stale": False}}
+
+
 @router.get("")
 def list_regulations(category: str = "", db: Session = Depends(get_db),
                      user: User = Depends(get_current_user)):

@@ -22,11 +22,34 @@ from app.rag.status import HEAD_MARKS, KB_STATUSES, note
 _BAD = re.compile(r'[\\/:*?"<>|\r\n\t]+')
 
 
+# 书名号在标题末尾（其后只有括注）才是法规本名：「中共中央印发《X条例》」「中组部《X规定》（2022年…发布）」→ X；
+# 书名号在中间的是另一部文件，如「关于《中华人民共和国刑法》第三十条的解释」不能当成《刑法》
+_TAIL_BOOK = re.compile(r"《([^》]+)》\s*(?:[（(][^（）()]*[)）]\s*)*$")
+_ISSUER_TAIL = re.compile(r"(实施|细则|办法|规定|条例|解释)$")
+
+
+def short_name(title: str) -> str:
+    m = _TAIL_BOOK.search(title or "")
+    return m.group(1) if m else (title or "")
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[\s　、·,，《》“”\"]", "", s or "")
+
+
+def same_law(a: str, b: str) -> bool:
+    """是不是同一部法规：简称相同，或一方只是多了发文机关前缀（如「中央组织部 人力资源社会保障部《X》」与「X」）。
+    「X实施条例」「X若干问题的解释」不算 X。"""
+    x, y = _norm(short_name(a)), _norm(short_name(b))
+    if x == y:
+        return bool(x)
+    lo, hi = sorted((x, y), key=len)
+    return len(lo) >= 6 and hi.endswith(lo) and not _ISSUER_TAIL.search(hi[: -len(lo)])
+
+
 def _filename(title: str) -> str:
     """文件名即 Nexent 检索结果里显示的来源名：用法规简称，去掉文件系统不允许的字符。"""
-    m = re.search(r"《([^》]+)》", title)
-    name = m.group(1) if m else title
-    return _BAD.sub(" ", name).strip()[:80] + ".md"
+    return _BAD.sub(" ", short_name(title)).strip()[:80] + ".md"
 
 
 def render(reg: Regulation, arts: list[RegulationArticle], short: str) -> tuple[str, str]:
@@ -53,9 +76,14 @@ def render(reg: Regulation, arts: list[RegulationArticle], short: str) -> tuple[
 def build(db) -> dict:
     """{文件名: {text, fingerprint, title, regulation_id, articles}}：进入知识库的法规（见 rag/status.py）的同步内容（不落盘）。"""
     out = {}
-    for reg in db.query(Regulation).filter(Regulation.status.in_(KB_STATUSES)).order_by(Regulation.id).all():
-        arts = (db.query(RegulationArticle).filter(RegulationArticle.regulation_id == reg.id)
-                .order_by(RegulationArticle.id).all())
+    regs = db.query(Regulation).filter(Regulation.status.in_(KB_STATUSES)).order_by(Regulation.id).all()
+    by_reg: dict[int, list] = {}
+    A = RegulationArticle             # 只取渲染用的列（不带向量），一次查完
+    for a in (db.query(A.regulation_id, A.chapter, A.article_no, A.content).filter(A.regulation_id.in_([r.id for r in regs]))
+              .order_by(A.regulation_id, A.id).all() if regs else []):
+        by_reg.setdefault(a.regulation_id, []).append(a)
+    for reg in regs:
+        arts = by_reg.get(reg.id) or []
         if not arts:
             continue
         fname = _filename(reg.title)

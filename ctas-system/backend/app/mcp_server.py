@@ -610,6 +610,169 @@ def list_collision_hits(ticket: str, model_key: str = "", keyword: str = "", lim
         db.close()
 
 
+# ----------------------------- 办案技能包 -----------------------------
+
+CASEKIT_TABLES = {
+    "merged": "合并（全部流水，按交易时间排序）", "pairs": "两两转账", "accounts": "各账户简况",
+    "common_summary": "共同对手总表", "common_list": "共同对手清单", "cash": "存取现明细",
+    "cash_summary": "存取现汇总", "cash_year": "存取现分年度", "same": "相同收支分析",
+    "same_odd": "相同收支（不含整百）", "monthly": "资金曲线（按月）", "person_balance": "每人余额合计",
+}
+_AMOUNT_COL = {"merged": "交易金额", "cash": "交易金额", "same": "交易金额", "same_odd": "交易金额",
+               "common_summary": "涉及金额", "accounts": "总交易金额", "cash_summary": "总交易流水金额",
+               "cash_year": "总交易流水金额"}
+
+
+def _casekit_local(ts) -> str:
+    """库里存 UTC，对外给本地时间（与页面一致）。"""
+    from datetime import datetime
+    return (ts + (datetime.now() - datetime.utcnow())).strftime("%Y-%m-%d %H:%M") if ts else ""
+
+
+def _casekit_batch(db, batch_id: int):
+    from app.models import CaseKitBatch
+    b = db.get(CaseKitBatch, int(batch_id))
+    if not b:
+        return None, {"error": f"本部门没有办案技能包批次 {batch_id}"}
+    if b.status != "完成":
+        return None, {"error": f"批次 {batch_id} 当前状态为「{b.status}」，转换完成后才能查询"}
+    return b, None
+
+
+@mcp.tool()
+def list_casekit_batches(ticket: str, kind: str = "bank") -> dict:
+    """列出本部门「办案技能包」已导入的批次：batch_id、名称、状态、文件数、有效笔数、涉及人员、交易日期范围、
+    两两转账组合数、共同对手数。kind：bank（银行流水）。ticket 为平台提供的数据凭证。"""
+    from app.models import CaseKitBatch
+    db, err = _open(ticket)
+    if err:
+        return err
+    try:
+        q = db.query(CaseKitBatch)
+        if kind:
+            q = q.filter(CaseKitBatch.kind == kind)
+        rows = q.order_by(CaseKitBatch.id.desc()).limit(30).all()
+        _log(db, "list_casekit_batches", {"hits": len(rows)})
+        items = []
+        for b in rows:
+            s = b.summary or {}
+            items.append({"batch_id": b.id, "name": b.name, "status": b.status, "files": len(b.files or []),
+                          "rows": s.get("rows", 0), "persons": [p["name"] for p in (s.get("persons") or [])],
+                          "date_range": [s.get("date_min"), s.get("date_max")], "pairs": s.get("pairs", 0),
+                          "common_counterparties": s.get("common", 0),
+                          "created_at": _casekit_local(b.created_at)})
+        return {"total": len(items), "items": items}
+    finally:
+        db.close()
+
+
+@mcp.tool()
+def get_casekit_overview(ticket: str, batch_id: int) -> dict:
+    """一个银行流水批次的总览：每人转入 / 转出合计与笔数、各账户余额、净额最大的两两转账（前 10）、
+    涉及金额最大的共同对手（前 10）、存取现汇总、相同收支条数。数字以工具返回为准。ticket 为平台提供的数据凭证。"""
+    from app.casekit import store
+    db, err = _open(ticket)
+    if err:
+        return err
+    try:
+        b, e = _casekit_batch(db, batch_id)
+        _log(db, "get_casekit_overview", {"batch_id": batch_id, "found": bool(b)})
+        if e:
+            return e
+        s = b.summary or {}
+
+        def top(key, n=10):
+            df = store.load_table(b.id, key)
+            if df is None or df.empty:
+                return []
+            return df.head(n).astype(object).where(df.head(n).notna(), None).to_dict("records")
+
+        return {"batch_id": b.id, "name": b.name, "files": s.get("files"), "rows": s.get("rows"),
+                "duplicates_removed": s.get("dup"), "date_range": [s.get("date_min"), s.get("date_max")],
+                "total_in": s.get("total_in"), "total_out": s.get("total_out"), "persons": s.get("persons"),
+                "accounts": top("accounts", 30), "top_pairs_by_net_in": top("pairs"),
+                "top_common_counterparties": top("common_summary"), "cash_summary": top("cash_summary", 30),
+                "same_amount_groups": s.get("same", 0),
+                "tables": CASEKIT_TABLES,
+                "disclaimer": "数据整理与线索提示，不构成定性结论；以原始流水为准"}
+    finally:
+        db.close()
+
+
+@mcp.tool()
+def query_casekit_table(ticket: str, batch_id: int, table: str, person: str = "", counterparty: str = "",
+                        keyword: str = "", min_amount: float = 0, limit: int = 30) -> dict:
+    """查询银行流水批次的某张结果表（与导出 Excel 的 sheet 一致）。table 取值：merged 合并流水 / pairs 两两转账 /
+    accounts 各账户简况 / common_summary 共同对手总表 / common_list 共同对手清单 / cash 存取现明细 /
+    cash_summary 存取现汇总 / cash_year 存取现分年度 / same 相同收支 / same_odd 相同收支（不含整百）/
+    monthly 资金曲线（按月）/ person_balance 每人余额合计。
+    person 为本方户名（精确），counterparty 为对方户名（模糊），keyword 在文字列里模糊匹配，min_amount 为金额下限（元）。
+    返回 matched（命中总数）与前 limit 行，表内原有顺序即原工具的排序。ticket 为平台提供的数据凭证。"""
+    from app.casekit import store
+    db, err = _open(ticket)
+    if err:
+        return err
+    try:
+        b, e = _casekit_batch(db, batch_id)
+        _log(db, "query_casekit_table", {"batch_id": batch_id, "table": table, "found": bool(b)})
+        if e:
+            return e
+        if table not in CASEKIT_TABLES:
+            return {"error": f"没有这张表：{table}", "tables": CASEKIT_TABLES}
+        df = store.load_table(b.id, table)
+        if df is None:
+            return {"error": "结果表不存在，请在页面上重新转换该批次"}
+        if person and "本方户名" in df.columns:
+            df = df[df["本方户名"] == person]
+        if counterparty and "对方户名" in df.columns:
+            df = df[df["对方户名"].astype(str).str.contains(counterparty, regex=False, na=False)]
+        if keyword:
+            mask = None
+            for c in df.columns:
+                if df[c].dtype == object or str(df[c].dtype).startswith(("str", "string")):
+                    m = df[c].astype(str).str.contains(keyword, regex=False, na=False)
+                    mask = m if mask is None else (mask | m)
+            if mask is not None:
+                df = df[mask]
+        col = _AMOUNT_COL.get(table)
+        if min_amount and col and col in df.columns:
+            df = df[pd_numeric(df[col]) >= float(min_amount)]
+        elif min_amount and table == "pairs":
+            df = df[(df["转入金额"] + df["转出金额"]) >= float(min_amount)]
+        part = df.head(max(1, min(int(limit or 30), 200)))
+        return {"batch_id": b.id, "table": table, "label": CASEKIT_TABLES[table], "matched": len(df),
+                "rows": part.astype(object).where(part.notna(), None).to_dict("records"),
+                "note": "交易日期为 yyyymmdd；方向：转入 / 转出；净转入金额 = 转入金额 - 转出金额"}
+    finally:
+        db.close()
+
+
+def pd_numeric(s):
+    import pandas as pd
+    return pd.to_numeric(s, errors="coerce").fillna(0)
+
+
+@mcp.tool()
+def casekit_relations(ticket: str, batch_id: int, name: str, limit: int = 30) -> dict:
+    """星链云图里某个人（或单位）的一度关系：与谁有资金往来、各方向金额与笔数、往来起止日期，
+    以及他和其他被调查人共同的交易对手。name 为户名（精确）。ticket 为平台提供的数据凭证。"""
+    from app.casekit import graph, store
+    db, err = _open(ticket)
+    if err:
+        return err
+    try:
+        b, e = _casekit_batch(db, batch_id)
+        _log(db, "casekit_relations", {"batch_id": batch_id, "found": bool(b)})
+        if e:
+            return e
+        p = store.load_table(b.id, "pairs")
+        res = graph.neighbors([p] if p is not None else [], name.strip(), limit=limit)
+        res["note"] = "按户名归并，同名不同人无法区分；被调查人之间的往来已去掉双方流水的重复记录"
+        return res
+    finally:
+        db.close()
+
+
 # ----------------------------- 启动 -----------------------------
 
 class TokenAuth:

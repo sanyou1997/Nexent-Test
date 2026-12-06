@@ -16,6 +16,14 @@ _db = os.environ.get("DATABASE_URL", "")
 if not _db or _db.rstrip("/").endswith("/ctas"):
     raise SystemExit("拒绝在业务库上运行：请用 scripts/run_checks.sh（自动克隆一次性检查库 ctas_check）")
 
+# 部门资料库的原件与同步记录放临时目录：检查在 ctas 容器里跑，/app/data 是业务数据卷
+import tempfile  # noqa: E402
+_DKB_TMP = tempfile.mkdtemp(prefix="dept_kb_check_")
+os.environ["CTAS_DEPT_KB_DIR"] = os.path.join(_DKB_TMP, "files")
+os.environ["CTAS_DEPT_KB_SYNC_FILE"] = os.path.join(_DKB_TMP, "sync.json")
+os.environ["CTAS_KB_SYNC_FILE"] = os.path.join(_DKB_TMP, "kb_sync.json")                   # 法规库同步记录
+os.environ["CTAS_KB_SYNC_REQUEST_FILE"] = os.path.join(_DKB_TMP, "kb_sync_request.json")   # 同步到全部租户的请求
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fastapi import HTTPException  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -69,10 +77,19 @@ with TestClient(app) as c:
     # ---------------- 1. 部门布局与账号 ----------------
     depts = c.get("/api/departments", headers=A).json()["items"]
     by_code = {d["code"]: d for d in depts}
-    check("五个业务部门 + 系统管理部门", set(by_code) == {"SYS", "JC1", "JC2", "JC3", "SC", "AJSL"},
+    # 平台管理员可以自行增加部门，所以只要求默认部门齐全
+    want = {d["code"]: d["name"] for d in tenancy.DEFAULT_DEPTS}
+    check("九个业务部门 + 系统管理部门（默认部门齐全）", set(want) <= set(by_code),
           "、".join(d["name"] for d in depts))
-    check("部门名称", [by_code[k]["name"] for k in ("JC1", "JC2", "JC3", "SC", "AJSL")]
-          == ["第一监督检查室", "第二监督检查室", "第三监督检查室", "审查调查室", "案件审理室"])
+    check("部门名称", all(by_code[k]["name"] == v for k, v in want.items() if k in by_code),
+          "、".join(f"{k}={by_code[k]['name']}" for k in want if k in by_code and by_code[k]["name"] != want[k]))
+    new_depts = ("XFS", "AJGL", "DFZF", "XCB")
+    nd_me = {u: hdr(u)[1] for u in ("xfs", "ajgl", "dfzf", "xcb")}
+    check("新增业务部门各有演示账号，默认开通工具、不含审理模块",
+          all(nd_me[u]["dept_name"] == want[k] and "ocr" in (nd_me[u]["modules"] or [])
+              and not (set(nd_me[u]["modules"] or []) & tenancy.TRIAL_MODULES)
+              for u, k in zip(("xfs", "ajgl", "dfzf", "xcb"), new_depts)),
+          "；".join(f"{u}:{m['dept_name']}" for u, m in nd_me.items()))
     users = c.get("/api/users", headers=A).json()
     check("账号都已归属部门，角色只有平台管理员 / 业务人员",
           all(u["dept_id"] for u in users) and {u["role"] for u in users} <= {"admin", "leader", "staff"}, f"{len(users)} 个账号")
@@ -497,6 +514,33 @@ with TestClient(app) as c:
     check("部门账号不能看审计页面", c.get("/api/audit", headers=J1).status_code == 403)
     check("审计哈希链完整", c.get("/api/audit/verify", headers=A).json().get("valid") is True)
 
+    # 办公专区产物（office-service）：下载 / 预览按部门取；没有部门的账号直接拒绝，不带空部门转给办公服务
+    from app.routers import office as OF  # noqa: E402
+    from app.security import hash_password  # noqa: E402
+    db = SessionLocal()
+    nd_user = User(username=f"nodept{TAG}", real_name="未分配部门", role="staff", is_active=True,
+                   password_hash=hash_password("Nodept@123456"), dept_id=None)
+    db.add(nd_user)
+    db.commit()
+    nd_id = nd_user.id
+    db.close()
+    creds[f"nodept{TAG}"] = "Nodept@123456"
+    ND, _ = hdr(f"nodept{TAG}")
+    calls, orig_fetch = [], OF._fetch
+    OF._fetch = lambda path, dept: calls.append(dept) or type("R", (), {"status_code": 404})()
+    try:
+        nd = [c.get(u, headers=ND).status_code
+              for u in ("/api/office/download/abcdef123456", "/api/office/preview/abcdef123456/1")]
+        j1_office = c.get("/api/office/download/abcdef123456", headers=J1).status_code
+    finally:
+        OF._fetch = orig_fetch
+    check("办公产物：未分配部门的账号下载 / 预览直接拒绝；部门账号按本部门编号去取",
+          nd == [403, 403] and calls == [j1_me["dept_id"]] and j1_office == 404, f"{nd} {calls}")
+    db = SessionLocal()
+    db.query(User).filter(User.id == nd_id).delete()
+    db.commit()
+    db.close()
+
     # ---------------- 15. 审理辅助收归案件审理室；委领导与平台管理员只读 ----------------
     put_dept(by_code["JC1"], j1_mods)
     put_dept(by_code["JC2"], j2_mods)
@@ -506,7 +550,7 @@ with TestClient(app) as c:
                   "/api/trial-data/documents", "/api/trial-data/logs", "/api/trial-data/trials/export"]
     check("默认：业务部门没有审理模块", not (set(j1_now["modules"]) & tenancy.TRIAL_MODULES)
           and not j1_now["trial_readonly"], "、".join(sorted(j1_now["modules"])))
-    for who in ("jc1", "jc2", "jc3", "scdc"):
+    for who in ("jc1", "jc2", "jc3", "scdc", "xfs", "ajgl", "dfzf", "xcb"):
         h, _m = hdr(who)
         codes = {p: c.get(p, headers=h).status_code for p in TRIAL_GETS}
         check(f"{who}：审理接口全部 403", set(codes.values()) == {403}, str({k: v for k, v in codes.items() if v != 403}))
@@ -732,6 +776,53 @@ with TestClient(app) as c:
     db.get(Regulation, gd_id).status = "业务指引"
     db.commit()
     db.close()
+    # 党纪法规库补入：客户法规包里核对为现行有效（问答库 + 清风智鉴）、平台还没有的法规
+    from app import refcheck  # noqa: E402
+    db = SessionLocal()
+    SRC = "中央纪委国家监委网站党纪法规库"
+    ccdi = db.query(Regulation).filter(Regulation.source.startswith(SRC)).all()
+    n_ccdi_art = db.query(RegulationArticle).filter(RegulationArticle.regulation_id.in_([r.id for r in ccdi])).count()
+    titles = [t for (t,) in db.query(Regulation.title).all()]
+    dup = [(a, b) for i, a in enumerate(titles) for b in titles[i + 1:] if kb_export.same_law(a, b)]
+    check("党纪法规库补入：95 部现行有效法规、3632 条/段，与平台已有法规不重复",
+          len(ccdi) == 95 and n_ccdi_art == 3632 and all(r.status == "现行有效" and r.is_official for r in ccdi) and not dup,
+          f"{len(ccdi)} 部 {n_ccdi_art} 条；重复 {dup[:2]}")
+    kb = kb_export.build(db)
+    jd = kb.get("党政机关国内公务接待管理规定.md", {})
+    check("补入的法规进入知识库同步清单（按简称命名、带来源）", len(kb) >= 28 + 95 and "第二十六条" in jd.get("text", "")
+          and "中国共产党党务公开条例（试行）.md" in kb
+          and not any(k.startswith("中华人民共和国刑法") for k in kb), f"共 {len(kb)} 部")
+    hits = retrieve.retrieve(db, "国内公务接待应当坚持有利公务、务实节俭、严格标准、简化礼仪的原则")["hits"]
+    check("补入的法规能在法规问答里检索到", any(h["regulation"] == "党政机关国内公务接待管理规定" and h["article_no"] == "第三条"
+                                    for h in hits), "；".join(f"{h['regulation'][:20]} {h['article_no']}" for h in hits[:3]))
+    seg_bad = []
+    for r in ccdi:
+        nos = [no for (no,) in db.query(RegulationArticle.article_no).filter(RegulationArticle.regulation_id == r.id)
+               .order_by(RegulationArticle.id)]
+        body = [n for n in nos if n != "序言"]
+        if nos and nos[-1].endswith("段") and body != [f"第{i}段" for i in range(1, len(body) + 1)]:
+            seg_bad.append(r.title[:20])
+    check("意见、决定类按段拆分，段号连续", not seg_bad, "、".join(seg_bad[:3]))
+    rc = refcheck.check_refs(db, [{"law": "监察法", "article_no": "第十一条"}, {"law": "中国共产党党务公开条例（试行）", "article_no": "第五条"},
+                                  {"law": "宪法", "article_no": "第一百二十七条"}, {"law": "信访工作条例", "article_no": "第九十条"}])
+    mon = db.get(RegulationArticle, rc[0]["matched_article_id"]) if rc[0]["matched_article_id"] else None
+    check("条款引用核对：新补入的法规可核对，《监察法》不会落到《监察法实施条例》",
+          [x["status"] for x in rc] == ["ok", "ok", "ok", "bad"] and mon is not None
+          and db.get(Regulation, mon.regulation_id).title == "中华人民共和国监察法", "；".join(f"{x['law']} {x['status']}" for x in rc))
+    # 升级补齐：缺的补入一次，之后不再执行
+    xf = db.query(Regulation).filter(Regulation.title == "信访工作条例").one()
+    n_xf = db.query(RegulationArticle).filter(RegulationArticle.regulation_id == xf.id).count()
+    db.query(RegulationArticle).filter(RegulationArticle.regulation_id == xf.id).delete()
+    db.delete(xf)
+    db.get(PlatformMeta, demo_data.CCDI_KEY).value = "v0"
+    db.commit()
+    n_add = demo_data.ensure_ccdi(db)
+    xf2 = db.query(Regulation).filter(Regulation.title == "信访工作条例").one_or_none()
+    check("党纪法规库升级补齐：缺的补入（条文齐全），已有的不重复", n_add == 1 and xf2 is not None and db.query(RegulationArticle)
+          .filter(RegulationArticle.regulation_id == xf2.id).count() == n_xf == 50
+          and db.query(Regulation).filter(Regulation.source.startswith(SRC)).count() == 95, f"补入 {n_add} 部")
+    check("党纪法规库升级补齐：只执行一次", demo_data.ensure_ccdi(db) == 0)
+    db.close()
     # 随代码提供的知识库成品与当前导出一致（CTAS_KB_SNAPSHOT 指向 knowledge_base 目录时检查）
     snap = os.environ.get("CTAS_KB_SNAPSHOT", "")
     if snap and os.path.isdir(snap):
@@ -741,6 +832,75 @@ with TestClient(app) as c:
         man = json.load(open(os.path.join(snap, "manifest.json"), encoding="utf-8"))
         check("knowledge_base 成品与法规库一致", set(man) == set(cur) and all(
             open(os.path.join(snap, f), encoding="utf-8").read() == v["text"] for f, v in cur.items()), f"{len(man)} 部")
+    # 法规库同步到全部租户：平台租户入库一次、复制到各部门租户；按租户记录与比对；管理员请求同步（模拟配置，不改真实设置）
+    from app import kb_sync, nexent_client as nx  # noqa: E402
+    k1, k2 = by_code["JC1"]["id"], by_code["JC2"]["id"]
+    E1, E2 = "ctas-jc1@ctas.local", "ctas-jc2@ctas.local"
+    real = nx.load_settings
+    nx.load_settings = lambda: {**real(), "tenant_mode": "per_dept", "dept_tenants": {
+        str(k1): {"api_key": "k", "email": E1}, str(k2): {"api_key": "k", "email": E2}}}
+    db = SessionLocal()
+    try:
+        cur = kb_export.build(db)
+        man = {f: {"fingerprint": v["fingerprint"], "title": v["title"]} for f, v in cur.items()}
+        st0 = kb_sync.status(db)
+        check("租户同步状态：未同步时平台与已开通的部门租户都待同步", not st0["configured"]
+              and sorted(t["dept_id"] for t in st0["tenants"]) == sorted([k1, k2])
+              and not any(t["ever"] or t["in_sync"] for t in st0["tenants"])
+              and sorted(kb_sync.pending(db)) == sorted(["platform", f"dept:{k1}", f"dept:{k2}"]))
+        ok = {"kb": kb_sync.KB_NAME, "index": "i", "still_processing": [], "skipped": 0, "removed": []}
+        t0 = time.time()
+        res = {**ok, "tenant": "p", "uploaded": len(man), "started": t0, "copies": [
+            {**ok, "email": E1, "tenant": "t1", "mode": "copy", "copied": len(man)},
+            {"email": E2, "error": "向量模型不一致，按标准流水线入库也失败"}]}
+        lines, rc = kb_sync.summary(res)
+        check("同步摘要：每个租户一行，有租户失败时返回码 4", rc == 4 and len(lines) == 3 and "失败" in lines[2]
+              and kb_sync.summary({**res, "copies": res["copies"][:1]})[1] == 0, " / ".join(x.strip() for x in lines))
+        kb_sync.record(res, man, email="platform@ctas.local", all_run=True)
+        st1 = kb_sync.status(db)
+        s1, s2 = (next(t for t in st1["tenants"] if t["dept_id"] == d) for d in (k1, k2))
+        check("记录同步结果：平台与复制成功的部门已同步，失败的部门标出原因", st1["in_sync"] and s1["in_sync"]
+              and s1["mode"] == "copy" and s1["synced"] == len(man) and not s2["in_sync"] and "不一致" in s2["error"]
+              and st1["tenants_in_sync"] == 1 and not st1["all_in_sync"] and kb_sync.pending(db) == [f"dept:{k2}"])
+        r403 = c.post("/api/regulations/kb-sync/request", headers=J1).status_code
+        rq = c.post("/api/regulations/kb-sync/request", headers=A)
+        st2 = c.get("/api/regulations/kb-sync", headers=J1).json()
+        check("同步到全部租户：只有平台管理员能请求，请求待执行并留痕", r403 == 403 and rq.status_code == 200
+              and st2["request"] and not st2["request"]["stale"] and "request" in kb_sync.pending(db)
+              and db.query(AuditLog).filter(AuditLog.action == "regulation_kb_sync_request").count() >= 1)
+        fixed = {**res, "copies": [res["copies"][0], {**ok, "email": E2, "tenant": "t2", "mode": "upload",
+                                                       "uploaded": len(man), "note": "向量模型不同，按标准流水线入库"}]}
+        kb_sync.record({**fixed, "started": t0}, man, all_run=True)          # 请求之前就开始的那一轮：请求保留
+        kept = bool(kb_sync.load_request())
+        kb_sync.record({**fixed, "started": time.time()}, man, all_run=True)
+        st3 = kb_sync.status(db)
+        check("请求之后开始的全量同步跑完才清除请求；全部租户已同步", kept and st3["request"] is None and st3["all_in_sync"]
+              and next(t for t in st3["tenants"] if t["dept_id"] == k2)["mode"] == "upload" and kb_sync.pending(db) == [])
+        art = (db.query(RegulationArticle).join(Regulation, Regulation.id == RegulationArticle.regulation_id)
+               .filter(Regulation.title == "信访工作条例").order_by(RegulationArticle.id).first())
+        old_text = art.content
+        art.content = old_text + "（自检临时修改）"
+        db.commit()
+        st4 = kb_sync.status(db)
+        check("法规改动后：平台与每个部门租户都列为有更新待同步", st4["changed"] == 1 and not st4["in_sync"]
+              and all(t["pending"] == 1 and not t["in_sync"] for t in st4["tenants"])
+              and sorted(kb_sync.pending(db)) == sorted(["platform", f"dept:{k1}", f"dept:{k2}"]))
+        art.content = old_text
+        db.commit()
+        kb_sync.record({**ok, "tenant": "t1", "index": "i9", "uploaded": 3}, man, email=E1.upper())
+        st5 = kb_sync.load_state()
+        check("单独同步某个部门租户：记在该部门名下，平台记录不变", st5["tenants"][str(k1)]["index"] == "i9"
+              and st5["tenants"][str(k1)]["mode"] == "upload" and st5["platform"]["index"] == "i")
+        kb_sync.STATE_FILE.write_text(json.dumps({"kb": kb_sync.KB_NAME, "synced_at": "2026-12-01 10:00", "files": {
+            f: m["fingerprint"] for f, m in man.items()}}, ensure_ascii=False), encoding="utf-8")
+        st6 = kb_sync.status(db)
+        check("旧版同步记录（只记一个租户）按平台租户读取", st6["configured"] and st6["in_sync"]
+              and not any(t["ever"] for t in st6["tenants"]))
+    finally:
+        nx.load_settings = real
+        kb_sync.STATE_FILE.unlink(missing_ok=True)
+        kb_sync.REQUEST_FILE.unlink(missing_ok=True)
+        db.close()
     regs = c.get("/api/regulations", headers=A).json()
     rg = next(r for r in regs if r["status"] == "历史文本")
     check("法规状态：管理员可调整，其他账号不能", c.put(f"/api/regulations/{rg['id']}/status", headers=J1, json={"status": "业务指引"}).status_code == 403
@@ -749,6 +909,93 @@ with TestClient(app) as c:
           and c.put(f"/api/regulations/{rg['id']}/status", headers=A, json={"status": "业务指引"}).status_code == 200
           and c.put(f"/api/regulations/{rg['id']}/status", headers=A, json={"status": "历史文本"}).status_code == 200)
     check("审计哈希链完整（移交后）", c.get("/api/audit/verify", headers=A).json().get("valid") is True)
+
+    # ---------------- 部门资料库（公共法规库 + 部门私有库） ----------------
+    from app import dept_kb, nexent_client as nx
+    from app.models import DeptKbDoc
+    J1, j1_me = hdr("jc1")
+    J2, _ = hdr("jc2")
+    XF, xf_me = hdr("xfs")
+    check("部门资料库模块：业务部门默认开通（含已有部门的一次性补开）",
+          all("dept-kb" in (m or []) for m in (j1_me["modules"], xf_me["modules"])))
+    body = f"信访件受理工作细则{TAG}\n第一条 为规范信访件受理……\n" + "受理时应当核对来信要素。" * 200
+    up = lambda h, name, text=body, cat="工作制度": c.post(  # noqa: E731
+        "/api/dept-kb/upload", headers=h, data={"category": cat},
+        files=[("files", (name, io.BytesIO(text.encode("utf-8")), "text/plain"))]).json()
+    r1 = up(J1, f"受理细则{TAG}.txt")
+    d1 = (r1.get("added") or [{}])[0]
+    check("上传本部门资料：抽取正文入库、默认进入智能体", d1.get("chars", 0) > 1000 and d1.get("in_kb") is True
+          and d1.get("category") == "工作制度", json.dumps(r1, ensure_ascii=False)[:160])
+    check("同一部门重复上传同一文件：跳过不重复入库", len(up(J1, "副本.txt")["skipped"]) == 1)
+    check("不支持的格式给出原因", "仅支持" in (up(J1, "a.exe")["failed"] or [{}])[0].get("error", ""))
+    rid = d1.get("id")
+    j2_list = c.get("/api/dept-kb", headers=J2).json()
+    check("别部门看不到：列表、正文、改、删、下载原件一律当不存在",
+          rid not in ids(j2_list) and c.get(f"/api/dept-kb/{rid}", headers=J2).status_code == 404
+          and c.patch(f"/api/dept-kb/{rid}", headers=J2, json={"in_kb": False}).status_code == 404
+          and c.delete(f"/api/dept-kb/{rid}", headers=J2).status_code == 404
+          and c.get(f"/api/dept-kb/{rid}/file", headers=J2).status_code == 404)
+    r2 = up(J2, f"受理细则{TAG}.txt")
+    check("同一文件别的部门可以各自上传（去重只在本部门内）", len(r2["added"]) == 1)
+    own = c.get("/api/dept-kb", headers=J1).json()
+    check("本部门能查看正文、下载原件", c.get(f"/api/dept-kb/{rid}", headers=J1).json().get("text", "").startswith("信访件受理")
+          and c.get(f"/api/dept-kb/{rid}/file", headers=J1).content == body.encode("utf-8") and rid in ids(own))
+    check("页面同时给出公共库（法规库）情况", own["public"]["regulations"] > 0 and own["dept"]["name"] == "第一监督检查室")
+    adm = c.get("/api/dept-kb", headers=A).json()
+    row = next((x for x in adm.get("depts") or [] if x["name"] == "第一监督检查室"), {})
+    check("平台管理员：看不到资料，只有各部门数量与同步方式", adm["dept"] is None and adm["admin"] is True
+          and row.get("docs", 0) >= 1 and "items" not in adm and f"受理细则{TAG}" not in json.dumps(adm, ensure_ascii=False)
+          and c.get(f"/api/dept-kb/{rid}", headers=A).status_code == 403
+          and c.post("/api/dept-kb/upload", headers=A, files=[("files", ("x.txt", b"abc", "text/plain"))]).status_code == 403)
+    check("委领导：未开通部门资料库模块", c.get("/api/dept-kb", headers=LD).status_code == 403)
+    # 同步导出：只含本部门、进入智能体的资料；每段带「本部门资料」标注与同步指纹
+    db = SessionLocal()
+    jc1_id, jc2_id = by_code["JC1"]["id"], by_code["JC2"]["id"]
+    exp1, exp2 = dept_kb.build(db, jc1_id), dept_kb.build(db, jc2_id)
+    f1 = next((f for f, v in exp1.items() if v["doc_id"] == rid), "")
+    t1 = exp1.get(f1, {}).get("text", "")
+    check("同步导出只含本部门资料", f1 and all(v["doc_id"] != rid for v in exp2.values())
+          and {v["doc_id"] for v in exp1.values()} == {x.id for x in db.query(DeptKbDoc).filter(DeptKbDoc.dept_id == jc1_id,
+                                                                                         DeptKbDoc.in_kb.is_(True))
+                                                       .execution_options(tenancy_bypass=True)})
+    check("导出内容：每段带「本部门资料」标注、文首有性质说明与同步指纹",
+          "（本部门资料）第1段" in t1 and "不是法规依据" in t1 and f"同步指纹 {exp1[f1]['fingerprint']}" in t1
+          and t1.count("## ") >= 3, f"{t1.count('## ')} 段")
+    db.close()
+    # 同步状态：未同步 → 记录后已同步 → 改标题后旧文件待移除、新文件待同步 → 移出智能体
+    man = {f: {"fingerprint": v["fingerprint"], "title": v["title"], "doc_id": v["doc_id"]} for f, v in exp1.items()}
+    dept_kb.record(jc1_id, {"kb": dept_kb.KB_NAME, "index": "t", "still_processing": []}, man)
+    st = c.get("/api/dept-kb", headers=J1).json()
+    check("记录同步结果后显示已同步", st["sync"]["in_sync"] and next(x for x in st["items"] if x["id"] == rid)["sync"] == "synced")
+    c.patch(f"/api/dept-kb/{rid}", headers=J1, json={"title": f"受理细则（修订）{TAG}"})
+    st = c.get("/api/dept-kb", headers=J1).json()
+    check("改标题：新文件待同步，旧文件列为待移除", next(x for x in st["items"] if x["id"] == rid)["sync"] == "new"
+          and f"受理细则{TAG}" in st["sync"]["removed"] and not st["sync"]["in_sync"])
+    c.patch(f"/api/dept-kb/{rid}", headers=J1, json={"in_kb": False})
+    db = SessionLocal()
+    check("移出智能体：不再导出，资料仍在库里", all(v["doc_id"] != rid for v in dept_kb.build(db, jc1_id).values())
+          and c.get(f"/api/dept-kb/{rid}", headers=J1).status_code == 200)
+    # 待同步部门：只列已开通本部门租户的部门（模拟配置，不改真实设置）
+    real = nx.load_settings
+    nx.load_settings = lambda: {**real(), "tenant_mode": "per_dept",
+                                "dept_tenants": {str(jc1_id): {"api_key": "k", "email": "ctas-jc1@ctas.local"}}}
+    try:
+        rows = dept_kb.pending(db)
+        check("定时同步只挑有变化、且已开通租户的部门", rows == [f"{jc1_id}:JC1:ctas-jc1@ctas.local"], str(rows))
+        check("联动状态：开通的部门已联动，未开通的提示", dept_kb.agent_link(jc1_id) == "linked"
+              and dept_kb.agent_link(jc2_id) == "not_opened")
+    finally:
+        nx.load_settings = real
+    db.close()
+    check("删除资料：原件一并删除", c.delete(f"/api/dept-kb/{rid}", headers=J1).status_code == 200
+          and not os.path.exists(os.path.join(os.environ["CTAS_DEPT_KB_DIR"], str(jc1_id), f"{rid}.txt"))
+          and c.get(f"/api/dept-kb/{rid}", headers=J1).status_code == 404)
+    j1d = next(d for d in c.get("/api/departments", headers=A).json()["items"] if d["code"] == "JC1")
+    put_dept(j1d, [m for m in j1d["modules"] if m != "dept-kb"])
+    J1, _ = hdr("jc1")
+    check("部门未开通资料库模块：接口 403", c.get("/api/dept-kb", headers=J1).status_code == 403)
+    put_dept(j1d, j1d["modules"])
+    check("审计哈希链完整（部门资料库）", c.get("/api/audit/verify", headers=A).json().get("valid") is True)
 
 passed = sum(1 for _, ok, _n in RESULTS if ok)
 print(f"\n部门隔离自检：{passed}/{len(RESULTS)} 通过")

@@ -16,6 +16,7 @@ numpy>=1.26
 opencv-python-headless>=4.8
 pandas>=2.0
 openpyxl>=3.1
+xlrd>=2.0  # 办案技能包：读取老式 .xls 银行流水
 pypdfium2>=4.0
 pypdf>=4.0
 python-docx>=1.1
