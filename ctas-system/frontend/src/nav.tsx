@@ -3,7 +3,7 @@ import {
   DashboardOutlined, FileDoneOutlined, ApartmentOutlined, FileTextOutlined, RedoOutlined, BarChartOutlined,
   QuestionCircleOutlined, FileSearchOutlined, FileImageOutlined, AudioOutlined, AuditOutlined, TeamOutlined,
   ApiOutlined, RobotOutlined, ScanOutlined, ExperimentOutlined, BankOutlined, HistoryOutlined, ClusterOutlined,
-  DatabaseOutlined, ControlOutlined, DeploymentUnitOutlined, FileWordOutlined, ToolOutlined,
+  DatabaseOutlined, ControlOutlined, DeploymentUnitOutlined, ToolOutlined,
   HomeOutlined, SafetyCertificateOutlined, SolutionOutlined, ProjectOutlined, SettingOutlined,
   FileImageFilled, BulbOutlined, IdcardOutlined, AlertOutlined, FundOutlined, MailOutlined, ProfileOutlined,
   BranchesOutlined, CheckSquareOutlined, FolderOpenOutlined, ReconciliationOutlined, FieldTimeOutlined, ReadOutlined,
@@ -12,7 +12,7 @@ import {
 } from '@ant-design/icons'
 
 /**
- * 导航：平台原有分组（审理辅助 / 材料处理 / 文书工具 / 数据分析 / 知识与智能 / 系统管理），
+ * 导航：平台原有分组（审理辅助 / 材料处理 / 文书工具 / 数据分析 / 知识库 / 智能体中心 / 系统管理），
  * 首页是「清风智鉴」对话框（办公和业务小工具都收在里面），各部门自己的业务工具收在一个「本部门业务」入口里。
  * 模块键 = 路由首段（后端 tenancy.MODULES），按部门开通的模块显示。
  */
@@ -136,18 +136,17 @@ export const NAV: NavGroup[] = [
       it('kbase', '/kb/work', '知识库工作台', <TableOutlined />, '检索即筛选、使用热度榜、批量维护'),
       it('kbase', '/regulations', '法规库', <BookOutlined />, '党内法规与国家法律：条文检索、有效性核对，全部门共用'),
       it('kbase', '/dept-kb', '本部门资料库', <FolderOutlined />, '只有本部门可见，可同步进本部门智能体知识库'),
+      it('kbase', '/historical-reports', '历史报告库', <HistoryOutlined />, '历史审计报告：类案检索、批量整理入库'),
       { ...it('kbase', '/kb/import', '导入整理', <CloudUploadOutlined />, '批量导入、自动打标、导入前查重'), maint: true },
       { ...it('kbase', '/kb/govern', '数据治理', <SafetyOutlined />, '质检缺口、标签治理、重复检测、操作审计'), maint: true },
       { ...it('kbase', '/kb/settings', '知识库设置', <SettingOutlined />, '识别引擎、检索索引、智能体同步、数据导出'), maint: true },
     ],
   },
   {
-    key: 'kb', label: '知识与智能', icon: <BulbOutlined />, desc: '法规问答、智能体对话、办公专区、历史报告',
+    key: 'kb', label: '智能体中心', icon: <RobotOutlined />, desc: '智能体对话（含办公类）、法规问答',
     items: [
+      it('kb', '/agents/chat', '智能体对话', <RobotOutlined />, '本部门智能体多轮对话与历史会话；办公类（Word / Excel / PPT 生成）在「办公」分类', 'Nexent'),
       it('kb', '/qa', '法规问答', <QuestionCircleOutlined />, '依据法规库作答，条款可溯源'),
-      it('kb', '/agents/chat', '智能体对话', <RobotOutlined />, '与已发布的智能体多轮对话，历史会话', 'Nexent'),
-      it('kb', '/office', '办公专区', <FileWordOutlined />, 'Word / Excel / PPT 生成'),
-      it('kb', '/historical-reports', '历史报告库', <HistoryOutlined />, '类案检索、批量整理入库'),
     ],
   },
   {

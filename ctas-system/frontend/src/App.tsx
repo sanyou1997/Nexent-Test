@@ -20,7 +20,6 @@ import CaseKit from './pages/CaseKit'
 import CtasMaterials from './pages/CtasMaterials'
 import HistoricalReports from './pages/HistoricalReports'
 import AgentCenter from './pages/AgentCenter'
-import OfficeZone from './pages/OfficeZone'
 import NexentSettings from './pages/NexentSettings'
 import RecognitionSettings from './pages/RecognitionSettings'
 import Workbench from './pages/Workbench'
@@ -126,9 +125,8 @@ const ROUTES: [string, React.ReactNode][] = [
   ['bank', <Bank />],
   ['supervise', <Supervise />],
   ['casekit', <CaseKit />],
-  // 知识与智能
+  // 智能体中心
   ['agents', AGENT_ROUTES],
-  ['office', <OfficeZone />],
   ['qa', <QA />],
   ['regulations', <KbShell embed><Regulations /></KbShell>],
   ['dept-kb', <KbShell embed><DeptKb /></KbShell>],
@@ -155,6 +153,7 @@ const REDIRECTS: [string, string][] = [
   ['inspections', '/inspection'],
   ['data-intake', '/workbench'],
   ['archives', '/ocr'],
+  ['office', '/agents/chat?cat=office'],     // 办公专区并入智能体对话的「办公」分类
 ]
 
 export default function App() {

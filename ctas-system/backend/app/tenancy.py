@@ -57,7 +57,7 @@ SCOPE_KEY = "ctas.scope"
 BYPASS = {"tenancy_bypass": True}
 
 # ============================ 模块目录（前后端共用，前端从接口取） ============================
-# kind：base 始终可用 / ctas 审理辅助系统 / tool 工具 / knowledge 知识与智能 / system 仅平台管理员
+# kind：base 始终可用 / ctas 审理辅助系统 / tool 工具 / knowledge 知识库与智能体 / system 仅平台管理员
 # group：与侧边栏一致的原分组；各部门的业务工具归「本部门业务」（「部门与权限」按它分组）
 MODULES: list[dict] = [
     {"key": "workbench", "label": "我的工作台", "group": "工作台", "kind": "base"},
@@ -80,13 +80,13 @@ MODULES: list[dict] = [
     {"key": "bank", "label": "资金流水分析", "group": "数据分析", "kind": "tool"},
     {"key": "supervise", "label": "数据碰撞", "group": "数据分析", "kind": "tool"},
     {"key": "casekit", "label": "办案技能包", "group": "数据分析", "kind": "tool"},
-    {"key": "agents", "label": "清风智鉴 / 智能体对话", "group": "知识与智能", "kind": "knowledge"},
-    {"key": "office", "label": "办公专区", "group": "知识与智能", "kind": "base"},
-    {"key": "qa", "label": "法规问答", "group": "知识与智能", "kind": "knowledge"},
-    {"key": "kb", "label": "知识库", "group": "知识与智能", "kind": "knowledge"},
-    {"key": "regulations", "label": "法规库", "group": "知识与智能", "kind": "knowledge"},
-    {"key": "dept-kb", "label": "本部门资料库", "group": "知识与智能", "kind": "knowledge"},
-    {"key": "historical-reports", "label": "历史报告库", "group": "知识与智能", "kind": "knowledge"},
+    {"key": "kb", "label": "知识库（总览、工作台、导入、治理）", "group": "知识库", "kind": "knowledge"},
+    {"key": "regulations", "label": "法规库", "group": "知识库", "kind": "knowledge"},
+    {"key": "dept-kb", "label": "本部门资料库", "group": "知识库", "kind": "knowledge"},
+    {"key": "historical-reports", "label": "历史报告库", "group": "知识库", "kind": "knowledge"},
+    {"key": "agents", "label": "清风智鉴 / 智能体对话", "group": "智能体中心", "kind": "knowledge"},
+    {"key": "office", "label": "办公类智能体（智能体对话「办公」分类）", "group": "智能体中心", "kind": "base"},
+    {"key": "qa", "label": "法规问答", "group": "智能体中心", "kind": "knowledge"},
     {"key": "departments", "label": "部门与权限", "group": "系统管理", "kind": "system"},
     {"key": "users", "label": "用户管理", "group": "系统管理", "kind": "system"},
     {"key": "audit", "label": "审计日志", "group": "系统管理", "kind": "system"},
@@ -99,7 +99,7 @@ MODULE_LABEL = {m["key"]: m["label"] for m in MODULES}
 ASSIGNABLE = [m["key"] for m in MODULES if m["kind"] in ("ctas", "tool", "knowledge")]
 ALWAYS = frozenset(m["key"] for m in MODULES if m["kind"] == "base")
 TRIAL_MODULES = frozenset(m["key"] for m in MODULES if m["kind"] == "ctas")
-# 委领导账号可用的模块：审理辅助（只读）+ 知识与智能
+# 委领导账号可用的模块：审理辅助（只读）+ 知识库 + 智能体中心
 LEADER_MODULES = frozenset(ALWAYS | TRIAL_MODULES | {"agents", "qa", "regulations", "historical-reports", "kb"})
 # 业务板块专属模块：默认只开给对应部门（新建库与一次性升级共用），其他部门由平台管理员按需开通
 BOARD_DEFAULTS: dict[str, tuple[str, ...]] = {
@@ -112,7 +112,7 @@ BOARD_DEFAULTS: dict[str, tuple[str, ...]] = {
     "conduct": ("DFZF",),
     "inspection": ("XCB",),
 }
-KIND_LABEL = {"ctas": "审理辅助", "tool": "工具", "knowledge": "知识与智能"}
+KIND_LABEL = {"ctas": "审理辅助", "tool": "工具", "knowledge": "知识库与智能体"}
 
 # 接口前缀 → 可访问该接口的模块（具备任一即可）。未列出的为公共服务（识别、文书、法规、智能体对话等），
 # 其数据仍受行级隔离约束。
