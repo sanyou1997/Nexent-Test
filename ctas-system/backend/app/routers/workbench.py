@@ -15,7 +15,8 @@ from app import tenancy
 from app.database import get_db
 from app.deps import get_current_user
 from app.models import (
-    Alert, Appeal, BankStatement, Dataset, Document, HistoricalReport, Transcript, Trial, User,
+    Alert, Appeal, BankStatement, Case, ConductCase, Dataset, Document, HistoricalReport, Inspection, Petition, Transcript,
+    Trial, User,
 )
 
 router = APIRouter(prefix="/api/workbench", tags=["workbench"])
@@ -74,6 +75,10 @@ TOOLS = [
     ("supervise", "碰撞命中", "/supervise", Alert, "title", "status", lambda q: q.filter(Alert.source == "数据碰撞")),
     ("historical-reports", "历史报告（本部门）", "/historical-reports", HistoricalReport, "title", "status",
      lambda q: q.filter(HistoricalReport.dept_id.isnot(None))),
+    ("petition", "信访件", "/petition/library", Petition, "content", "status", None),
+    ("case-ledger", "问题线索与案件", "/case-ledger", Case, "title", "status", None),
+    ("conduct", "四风问题", "/conduct/ledger", ConductCase, "title", "status", None),
+    ("inspection", "巡察项目", "/inspection/ledger", Inspection, "target", "status", None),
 ]
 
 

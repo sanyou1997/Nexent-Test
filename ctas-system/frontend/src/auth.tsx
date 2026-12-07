@@ -31,7 +31,7 @@ export function canUseModule(user: CurrentUser | null, key: string): boolean {
   if (!user) return false
   if (user.role === 'admin') return true
   if (SYSTEM_MODULES.includes(key)) return false
-  if (key === 'workbench') return true
+  if (key === 'workbench' || key === 'home') return true   // 工作台、清风智鉴首页人人可进（首页里调用智能体仍按 agents 模块）
   // 旧登录态（升级前缓存的 user 没有 modules 字段）：放行，待 /auth/me 刷新后按部门配置
   if (user.modules === undefined) return true
   return !!user.modules && user.modules.includes(key)

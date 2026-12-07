@@ -158,6 +158,12 @@
 .cx-user-name { font-size: 13px; color: var(--cx-text); font-weight: 500; }
 
 .cx-content { flex: 1; overflow: auto; padding: 20px 24px 28px; }
+/* 一个菜单项下的多个页面（本部门业务 / 知识库）：页面顶部切换条 */
+.cx-secbar { display: flex; flex-wrap: wrap; gap: 4px; margin: -6px 0 14px; padding: 4px; width: fit-content; max-width: 100%;
+  background: #fff; border: 1px solid var(--cx-border); border-radius: 12px; box-shadow: var(--cx-shadow); }
+.cx-sec { border: none; background: transparent; padding: 6px 16px; border-radius: 9px; font-size: 13.5px; color: var(--cx-text-2); cursor: pointer; transition: all .15s; }
+.cx-sec:hover { color: var(--cx-primary, #2563eb); background: #f1f5f9; }
+.cx-sec.on { background: linear-gradient(135deg, #14b8a6, #2563eb); color: #fff; font-weight: 600; }
 .cx-content::-webkit-scrollbar { width: 8px; height: 8px; }
 .cx-content::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.16); border-radius: 8px; }
 
@@ -352,6 +358,7 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 14px; }
 .md-list li { margin: 2px 0; }
 .md-quote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid var(--cx-gold); background: #fbf7ee; color: #6b5426; border-radius: 0 6px 6px 0; }
 .md-code { background: #eef2f7; padding: 1px 5px; border-radius: 4px; font-size: 12.5px; font-family: Consolas, Menlo, monospace; }
+.md-ws { color: #94a3b8; font-size: 12px; margin-left: 2px; }
 .md-pre { background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 8px; overflow-x: auto; font-size: 12.5px; margin: 8px 0; }
 .md-hr { border: none; border-top: 1px solid var(--cx-border); margin: 12px 0; }
 .md-table-wrap { overflow-x: auto; margin: 8px 0; }

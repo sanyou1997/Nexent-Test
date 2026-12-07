@@ -257,6 +257,10 @@ export async function streamSSE(url: string, body: any, onEvent: (e: ChatEvent) 
       try { ev = JSON.parse(data) } catch { /* 非 JSON 行忽略 */ }
       if (!ev) continue
       if (ev.type === 'ctas_done' || ev.type === 'ctas_qa_done' || ev.type === 'error') finished = true
+      // 大模型侧失败（额度用完、密钥失效、服务不可达）在 Nexent 里统一报「模型请求失败」：补一句该找谁
+      if (ev.type === 'error' && String((ev as any).error_code || '').startsWith('model_')) {
+        ev = { ...ev, content: `${String(ev.content || '模型请求失败')}（大模型服务暂不可用；持续出现请联系平台管理员检查模型额度或密钥）` }
+      }
       onEvent(ev)
     }
   }

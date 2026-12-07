@@ -358,11 +358,14 @@ class CaseKitBatch(DeptOwned, Base):
 
 
 
-class DeptKbDoc(DeptOwned, Base):
-    """部门资料库：本部门上传的工作资料（制度、指引、典型案例、会议纪要等），只对本部门可见。
+class DeptKbDoc(DeptOwnedOrShared, Base):
+    """清风智鉴（知识库）文档：一张表两层归属。
 
-    平台是主本；部门租户模式下由 docker/nexent/sync_dept_kb.sh 同步进本部门 Nexent 租户的「本部门资料库」，
-    与公共法规库一起供本部门智能体检索（见 app/dept_kb.py）。原件放在 data/dept_kb/<部门 id>/，只经由本记录访问。"""
+    - dept_id 为空 = 公共库（平台管理员维护，全员只读）：法规（由法规库映射，regulation_id 指向原法规）、理论文章、知识参考；
+    - dept_id 有值 = 本部门库（本部门上传维护，只对本部门可见）：即原「本部门资料库」。
+      部门租户模式下由 docker/nexent/sync_dept_kb.sh 同步进本部门 Nexent 租户的「本部门资料库」，
+      与公共法规库一起供本部门智能体检索（见 app/dept_kb.py）。
+    原件放在 data/dept_kb/<部门 id 或 public>/，只经由本记录访问。编号、标签、摘要等由 app/kb_lib.py 生成。"""
     __tablename__ = "dept_kb_docs"
     id = Column(Integer, primary_key=True)
     title = Column(String(200), nullable=False)
@@ -379,6 +382,60 @@ class DeptKbDoc(DeptOwned, Base):
     uploader_name = Column(String(64), default="")
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow)
+    # —— 清风智鉴的组织字段（旧记录启动时由 kb_lib.backfill 补齐）——
+    code = Column(String(32), default="", index=True)       # KB-{FG/LL/CK/BM}-{年}-{6 位序号}，永不复用
+    doc_type = Column(String(20), default="本部门资料", index=True)  # 法规 / 理论文章 / 知识参考 / 本部门资料
+    line = Column(String(60), default="")                   # 条线 / 子栏目（本部门资料沿用 category）
+    source = Column(String(200), default="")
+    issue_date = Column(String(20), default="")             # 形成日期 YYYY-MM-DD（不自动猜，候选见 enrich）
+    status = Column(String(10), default="通过")              # 质检：通过 / 存疑
+    effect = Column(String(20), default="")                 # 法规效力（现行有效 / 已废止…，来自法规库）
+    tags = Column(JSON, default=list)                       # 最终标签 = 智能标签 + 人工增 − 人工删
+    tags_text = Column(Text, default="")                   # 标签纯文本「|标签|标签|」：检索 / 按标签筛选用
+    tags_manual = Column(JSON, default=dict)                # {"add": [...], "remove": [...]}：重打标不会冲掉
+    enrich = Column(JSON, default=dict)                     # 摘要、主题证据词、实体、关键词、日期候选
+    text_sha = Column(String(64), default="", index=True)   # 正文指纹（去空白）：识别同一内容的副本
+    title_norm = Column(String(200), default="", index=True)  # 标题归一化：识别同名不同文（疑似新版本）
+    supersedes_id = Column(Integer, nullable=True)          # 新版本指向旧版
+    regulation_id = Column(Integer, nullable=True, index=True)  # 法规库映射来源（只在法规库维护正文）
+
+
+class KbSearchLog(DeptOwned, Base):
+    """清风智鉴检索热度：按部门累计（部门之间不共享检索词）。"""
+    __tablename__ = "kb_search_logs"
+    id = Column(Integer, primary_key=True)
+    term = Column(String(100), nullable=False, index=True)
+    count = Column(Integer, default=0)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class KbDocView(DeptOwned, Base):
+    """清风智鉴打开原文次数：按部门累计（热门文档榜）。"""
+    __tablename__ = "kb_doc_views"
+    id = Column(Integer, primary_key=True)
+    doc_id = Column(Integer, nullable=False, index=True)
+    count = Column(Integer, default=0)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class KbTagClick(DeptOwned, Base):
+    """知识库星链云节点点击次数（标签，或「人物:王某」这样的实体键）：按部门累计，参与节点热度。"""
+    __tablename__ = "kb_tag_clicks"
+    id = Column(Integer, primary_key=True)
+    key = Column(String(100), nullable=False, index=True)
+    count = Column(Integer, default=0)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class KbTagAlias(DeptOwnedOrShared, Base):
+    """标签别名（标签规范化留下的「旧名 → 规范名」）：新导入、重新打标时自动套用。
+    dept_id 为空 = 公共库的别名（平台管理员维护）；否则只作用于该部门的资料。"""
+    __tablename__ = "kb_tag_aliases"
+    id = Column(Integer, primary_key=True)
+    alias = Column(String(30), nullable=False, index=True)
+    canonical = Column(String(30), nullable=False)
+    created_by = Column(String(64), default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 class Case(DeptGrantable, Base):
     """案管（案件监督管理）：问题线索 / 案件台账。
@@ -738,6 +795,20 @@ class InspectionFinding(DeptOwned, Base):
     fix_at = Column(DateTime, nullable=True)          # 整改销号/办结时间
     fix_effect = Column(String(20), default="未评估")   # 整改成效：未评估/好/中/差（成果运用评估）            # 整改销号/办结时间
     created_by = Column(Integer, ForeignKey("users.id"))
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class InspectionDoc(DeptOwned, Base):
+    """巡察调阅资料：正文按页保存（页与页之间用 \\f 分隔），智能目录按内容归类，检索命中定位到页 / 行。"""
+    __tablename__ = "inspection_docs"
+    id = Column(Integer, primary_key=True)
+    inspection_id = Column(Integer, nullable=True, index=True)
+    name = Column(String(200), default="")
+    category = Column(String(30), default="其他")       # 会议纪要 / 财务凭证 / 合同协议 / 制度文件 / 人事资料 / 工作报告 / 其他
+    text = Column(Text, default="")
+    page_count = Column(Integer, default=0)
+    char_count = Column(Integer, default=0)
+    uploaded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

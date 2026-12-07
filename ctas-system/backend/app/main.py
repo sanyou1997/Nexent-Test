@@ -15,14 +15,15 @@ import traceback
 from fastapi.staticfiles import StaticFiles
 from app.config import BASE_DIR, settings
 from app.database import Base, engine, SessionLocal, install_tenancy
-from app import seed, migrate, demo_data, tenancy, llm_quota
+from app import seed, migrate, demo_data, tenancy, llm_quota, kb_lib, board_demo
 from app.slowlog import SlowRequestMiddleware
-# 工具化平台：只保留工具类模块 + 审理辅助系统（原 CTAS）；信访 / 线索 / 案件 / 党风 / 巡察 / 预警督办 /
-# 廉政档案等业务办理模块已下线（数据表保留，不再有接口）。
+# 工具化平台：工具类模块 + 审理辅助系统（原 CTAS）。v2 的信访 / 案件 / 党风 / 巡察等业务办理流程已下线；
+# 2026-12 按 11 个业务板块补回辅助工具（routers/boards.py：要素抽取、比对、质检、校验、时限提醒、台账只读等），
+# 只做提示与草稿，不办理、不审批。
 from app.routers import (auth, users, regulations, qa, documents, auditlog, ocr, asr, transcripts, bank, verify,
                          trials, supervise, alerts, datasets, appeals, system, historical_reports,
                          nexent, recognition, workbench, trial_materials, trial_admin, departments,
-                         admin_console, llm_resources, office, casekit, dept_kb)
+                         admin_console, llm_resources, office, casekit, dept_kb, kb, boards)
 
 install_tenancy()  # 部门隔离：ORM 统一过滤 + 新建记录自动归属
 
@@ -45,6 +46,12 @@ async def lifespan(app: FastAPI):
         info = demo_data.run(db)  # 法规全集 + 审理示范案件（幂等）
         if any(info.values()):
             print(f"[demo-data] {info}")
+        kbi = kb_lib.ensure(db)    # 清风智鉴：法规库映射进「法规」栏目 + 旧资料补编号 / 标签（失败不影响启动）
+        if kbi.get("error") or any(v for v in kbi.values() if isinstance(v, int)):
+            print(f"[kb] {kbi}")
+        bd = board_demo.run(db)    # 各业务板块的演示数据（一次性，归对应部门）
+        if bd:
+            print(f"[board-demo] {bd}")
         n = tenancy.backfill(db)   # 未指定归属的私有数据兜底归属（查不到经办部门的归系统管理部门）
         if n:
             print(f"[tenancy-backfill] {n}")
@@ -99,7 +106,8 @@ for r in (auth.router, users.router, regulations.router, qa.router, documents.ro
           supervise.router, alerts.router, datasets.router, appeals.router, system.router,
           historical_reports.router, nexent.router, recognition.router, workbench.router,
           trial_materials.router, trial_admin.dashboard, trial_admin.router, departments.router,
-          admin_console.router, llm_resources.router, office.router, casekit.router, dept_kb.router):
+          admin_console.router, llm_resources.router, office.router, casekit.router, dept_kb.router, kb.router,
+          *boards.routers):
     app.include_router(r)
 
 @app.get("/api/health")

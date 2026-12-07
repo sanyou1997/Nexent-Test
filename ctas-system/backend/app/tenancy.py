@@ -58,8 +58,17 @@ BYPASS = {"tenancy_bypass": True}
 
 # ============================ 模块目录（前后端共用，前端从接口取） ============================
 # kind：base 始终可用 / ctas 审理辅助系统 / tool 工具 / knowledge 知识与智能 / system 仅平台管理员
+# group：与侧边栏一致的原分组；各部门的业务工具归「本部门业务」（「部门与权限」按它分组）
 MODULES: list[dict] = [
     {"key": "workbench", "label": "我的工作台", "group": "工作台", "kind": "base"},
+    {"key": "clue", "label": "线索研判", "group": "本部门业务", "kind": "tool"},
+    {"key": "integrity", "label": "廉政档案画像", "group": "本部门业务", "kind": "tool"},
+    {"key": "case-ledger", "label": "办案台账与统计", "group": "本部门业务", "kind": "tool"},
+    {"key": "alerts", "label": "监督预警", "group": "本部门业务", "kind": "tool"},
+    {"key": "petition", "label": "智慧信访", "group": "本部门业务", "kind": "tool"},
+    {"key": "case-mgmt", "label": "智慧案管", "group": "本部门业务", "kind": "tool"},
+    {"key": "conduct", "label": "智慧党风", "group": "本部门业务", "kind": "tool"},
+    {"key": "inspection", "label": "智慧巡察", "group": "本部门业务", "kind": "tool"},
     {"key": "trial-dashboard", "label": "审理统计面板", "group": "审理辅助", "kind": "ctas"},
     {"key": "trials", "label": "审理台账", "group": "审理辅助", "kind": "ctas"},
     {"key": "ctas-materials", "label": "送审材料", "group": "审理辅助", "kind": "ctas"},
@@ -71,9 +80,10 @@ MODULES: list[dict] = [
     {"key": "bank", "label": "资金流水分析", "group": "数据分析", "kind": "tool"},
     {"key": "supervise", "label": "数据碰撞", "group": "数据分析", "kind": "tool"},
     {"key": "casekit", "label": "办案技能包", "group": "数据分析", "kind": "tool"},
-    {"key": "agents", "label": "智能体中心", "group": "知识与智能", "kind": "knowledge"},
+    {"key": "agents", "label": "清风智鉴 / 智能体对话", "group": "知识与智能", "kind": "knowledge"},
     {"key": "office", "label": "办公专区", "group": "知识与智能", "kind": "base"},
     {"key": "qa", "label": "法规问答", "group": "知识与智能", "kind": "knowledge"},
+    {"key": "kb", "label": "知识库", "group": "知识与智能", "kind": "knowledge"},
     {"key": "regulations", "label": "法规库", "group": "知识与智能", "kind": "knowledge"},
     {"key": "dept-kb", "label": "本部门资料库", "group": "知识与智能", "kind": "knowledge"},
     {"key": "historical-reports", "label": "历史报告库", "group": "知识与智能", "kind": "knowledge"},
@@ -90,7 +100,18 @@ ASSIGNABLE = [m["key"] for m in MODULES if m["kind"] in ("ctas", "tool", "knowle
 ALWAYS = frozenset(m["key"] for m in MODULES if m["kind"] == "base")
 TRIAL_MODULES = frozenset(m["key"] for m in MODULES if m["kind"] == "ctas")
 # 委领导账号可用的模块：审理辅助（只读）+ 知识与智能
-LEADER_MODULES = frozenset(ALWAYS | TRIAL_MODULES | {"agents", "qa", "regulations", "historical-reports"})
+LEADER_MODULES = frozenset(ALWAYS | TRIAL_MODULES | {"agents", "qa", "regulations", "historical-reports", "kb"})
+# 业务板块专属模块：默认只开给对应部门（新建库与一次性升级共用），其他部门由平台管理员按需开通
+BOARD_DEFAULTS: dict[str, tuple[str, ...]] = {
+    "clue": ("JC1", "JC2", "JC3", "SC"),
+    "integrity": ("JC1", "JC2", "JC3", "SC"),
+    "alerts": ("JC1", "JC2", "JC3", "SC"),
+    "case-ledger": ("SC", "AJGL"),
+    "petition": ("XFS",),
+    "case-mgmt": ("AJGL",),
+    "conduct": ("DFZF",),
+    "inspection": ("XCB",),
+}
 KIND_LABEL = {"ctas": "审理辅助", "tool": "工具", "knowledge": "知识与智能"}
 
 # 接口前缀 → 可访问该接口的模块（具备任一即可）。未列出的为公共服务（识别、文书、法规、智能体对话等），
@@ -107,10 +128,19 @@ API_MODULES: dict[str, set[str]] = {
     "supervise": {"supervise"},
     "casekit": {"casekit"},
     "datasets": {"supervise"},
-    "alerts": {"supervise"},
+    "alerts": {"supervise", "alerts"},
+    "kb": {"kb"},
+    "clue": {"clue"},
+    "integrity": {"integrity"},
+    "case-ledger": {"case-ledger"},
+    "petition": {"petition"},
+    "case-mgmt": {"case-mgmt"},
+    "conduct": {"conduct"},
+    "inspection": {"inspection"},
     "qa": {"qa"},
     "historical-reports": {"historical-reports", "trials"},
     "dept-kb": {"dept-kb"},
+    "plaza": {"agents", "office"},
 }
 ADMIN_ONLY_APIS = {"audit", "admin", "llm-resources"}
 # 审理数据接口：查看账号（委领导、平台管理员）只能读；列出的 POST 只做核对计算，不改数据
@@ -144,6 +174,7 @@ DEFAULT_DEPTS = [
 ]
 BUSINESS_DEPTS = ("XFS", "AJGL", "DFZF", "XCB")   # 2026-12 新增的业务部门（已有平台升级时补建演示账号）
 BUSINESS_DEPTS_KEY = "business_depts"
+DEFAULT_DEPTS_KEY = "default_depts"   # 已建过的默认部门编码（逗号分隔）：建过的不再补建
 TRIAL_DEPT = "AJSL"                   # 审理数据归属部门
 NAMES = {d["code"]: d["name"] for d in DEFAULT_DEPTS}
 DEMO_DEPT = "SC"                      # 演示数据（示范案件、演示数据集等）归属部门
@@ -159,6 +190,7 @@ LAYOUT_KEY, LAYOUT = "dept_layout", "v3-tools"
 TRIAL_OFFICE_KEY, TRIAL_OFFICE = "trial_office", "v1"    # 审理辅助收归案件审理室（一次性迁移）
 DEPT_KB_KEY = "dept_kb_module"        # 新增「本部门资料库」模块：已有业务部门一并开通（一次性，之后由管理员调整）
 CASEKIT_KEY = "casekit_module"        # 新增「办案技能包」模块：已开通资金流水分析的部门一并开通（一次性）
+BOARDS_KEY = "board_modules"          # 按 11 个业务板块补的模块：清风智鉴开给全部业务部门，板块专属模块按 BOARD_DEFAULTS（一次性）
 OLD_SYS_DESCRIPTION = "平台管理员所在部门：维护账号、部门、法规库与平台共享模板；看不到各部门的数据。"
 
 # 子表随父记录归属（新建时与回填共用）
@@ -489,17 +521,27 @@ def scope_for_mcp_token(db: Session, token: str) -> Scope | None:
 # ============================ 启动：部门布局、账号、数据归属 ============================
 
 def default_modules(code: str) -> list[str]:
-    """部门默认开通的模块：审理辅助只给案件审理室（系统管理部门的清单不限制管理员）。"""
-    if code in (TRIAL_DEPT, "SYS"):
+    """部门默认开通的模块：审理辅助只给案件审理室，板块专属模块只给对应部门（系统管理部门的清单不限制管理员）。"""
+    if code == "SYS":
         return list(ASSIGNABLE)
-    return [m for m in ASSIGNABLE if m not in TRIAL_MODULES]
+    mods = [m for m in ASSIGNABLE if m not in BOARD_DEFAULTS or code in BOARD_DEFAULTS[m]]
+    if code == TRIAL_DEPT:
+        return mods
+    return [m for m in mods if m not in TRIAL_MODULES]
 
 
 def _ensure_depts(db: Session) -> tuple[dict[str, int], int]:
+    """默认部门每个只建一次（记在 platform_meta.default_depts）：之后由平台管理员维护，
+    管理员改了编码或删掉的默认部门，重启时不再补建（否则会出现重名部门）。系统管理部门始终保留。"""
     have = {d.code: d for d in db.query(Department).all()}
+    meta = db.get(PlatformMeta, DEFAULT_DEPTS_KEY)
+    known = set(filter(None, (meta.value if meta else "").split(",")))
     added = 0
     for spec in DEFAULT_DEPTS:
         d = have.get(spec["code"])
+        if d is None and spec["code"] in known and spec["code"] != "SYS":
+            continue
+        known.add(spec["code"])
         if d is None:
             d = Department(code=spec["code"], name=spec["name"], description=spec["description"],
                            sort=spec["sort"], is_system=spec.get("is_system", False), data_scope="self",
@@ -513,6 +555,11 @@ def _ensure_depts(db: Session) -> tuple[dict[str, int], int]:
                 added += 1
             db.flush()
             have[spec["code"]] = d
+    value = ",".join(sorted(known))
+    if meta is None:
+        db.add(PlatformMeta(key=DEFAULT_DEPTS_KEY, value=value, updated_at=datetime.utcnow()))
+    elif meta.value != value:
+        meta.value, meta.updated_at = value, datetime.utcnow()
     return {c: d.id for c, d in have.items()}, added
 
 
@@ -720,6 +767,19 @@ def bootstrap(db: Session) -> dict:
         db.add(PlatformMeta(key=DEPT_KB_KEY, value="v1", updated_at=datetime.utcnow()))
         db.commit()
         info["dept_kb_module"] = n
+    if db.get(PlatformMeta, BOARDS_KEY) is None:
+        n = 0
+        for d in db.query(Department).filter(Department.is_system.is_(False)).all():
+            mods = list(d.modules or [])
+            add = ["kb"] + [m for m, codes in BOARD_DEFAULTS.items() if d.code in codes]
+            add = [m for m in add if m not in mods]
+            if add:
+                d.modules = mods + add
+                touch(d)
+                n += 1
+        db.add(PlatformMeta(key=BOARDS_KEY, value="v1", updated_at=datetime.utcnow()))
+        db.commit()
+        info["board_modules"] = n
     if db.get(PlatformMeta, BUSINESS_DEPTS_KEY) is None:
         # 一次性：已有平台升级后，新增的业务部门（_ensure_depts 已建）补上演示账号
         by_code = {d.code: d.id for d in db.query(Department).all()}
