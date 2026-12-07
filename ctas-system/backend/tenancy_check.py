@@ -112,11 +112,13 @@ with TestClient(app) as c:
                                              "dept_id": by_code["JC1"]["id"]})
     check("平台管理员不能放进业务部门", r.status_code == 400, r.json().get("detail", ""))
 
-    # ---------------- 2. 业务模块下线（只保留工具 + 审理辅助） ----------------
+    # ---------------- 2. 旧业务办理模块下线；十一个板块的辅助工具按部门开通 ----------------
     mods = set(j1_me["modules"] or [])
-    retired = {"petitions", "clue", "cases", "conduct", "inspections", "alerts", "integrity", "data-intake", "archives"}
-    check("目录里没有业务办理模块", not (mods & retired) and {"trials", "ctas-materials", "ocr", "transcripts",
-                                                       "documents", "verify", "supervise"} <= mods, "、".join(sorted(mods)))
+    retired = {"petitions", "cases", "inspections", "data-intake", "archives"}
+    check("目录里没有旧业务办理模块；监督检查室默认开通线索研判、廉政画像、监督预警、清风智鉴",
+          not (mods & retired) and {"trials", "ctas-materials", "ocr", "transcripts", "documents", "verify", "supervise",
+                                    "clue", "integrity", "alerts", "kb"} <= mods
+          and not (mods & {"petition", "case-mgmt", "conduct", "inspection"}), "、".join(sorted(mods)))
     gone = ["/api/archives", "/api/archives/stats/summary", "/api/petitions", "/api/cases", "/api/clue", "/api/conduct", "/api/inspections", "/api/integrity/list",
             "/api/stats", "/api/data-intake/overview", "/api/alerts/hub", "/api/alerts/dispatches",
             "/api/departments/receivers?modules=cases", "/api/departments/grants", "/api/assistant/chat"]
@@ -681,6 +683,16 @@ with TestClient(app) as c:
     check("移交：不动原部门的其他文书", db.get(Document, keep.id).dept_id == sc_id)
     check("移交：只执行一次", "trial_office" not in tenancy.bootstrap(db))
     check("移交：有审计记录", db.query(AuditLog).filter(AuditLog.action == "trial_office_migrate").count() >= 1)
+    # 默认部门只建一次：管理员改了编码，重启（bootstrap）不再按旧编码补建出重名部门
+    xcb = db.query(Department).filter(Department.code == "XCB").one()
+    xcb.code = f"XCBT{TAG[-4:]}"
+    db.commit()
+    n_before = db.query(Department).count()
+    tenancy.bootstrap(db)
+    check("默认部门改编码后重启不补建", db.query(Department).count() == n_before
+          and db.query(Department).filter(Department.code == "XCB").count() == 0)
+    xcb.code = "XCB"
+    db.commit()
     old_id, odoc_id = old.id, odoc.id
     db.close()
     check("移交后原部门读不到", c.get(f"/api/trials/{old_id}", headers=SC).status_code == 403
@@ -996,6 +1008,111 @@ with TestClient(app) as c:
     check("部门未开通资料库模块：接口 403", c.get("/api/dept-kb", headers=J1).status_code == 403)
     put_dept(j1d, j1d["modules"])
     check("审计哈希链完整（部门资料库）", c.get("/api/audit/verify", headers=A).json().get("valid") is True)
+
+    # ---------------- 17. 十一个业务板块：数据只在本部门 ----------------
+    XF, xf_me = hdr("xfs")
+    AG, _ = hdr("ajgl")
+    check("板块按部门开通：信访室有智慧信访、没有巡察和案管", {"petition", "kb"} <= set(xf_me["modules"] or [])
+          and not ({"inspection", "case-mgmt", "conduct"} & set(xf_me["modules"] or [])))
+    pid = c.post("/api/petition/items", headers=XF, json={"content": f"反映某县某局张某某{TAG}收受礼金两万元", "channel": "来信"}).json().get("id")
+    xf_items = c.get("/api/petition/items", params={"q": TAG}, headers=XF).json()
+    check("信访件保存在本部门、编号为 XF+日期+序号", pid in ids(xf_items)
+          and str(next((x for x in xf_items["items"] if x["id"] == pid), {}).get("code", "")).startswith("XF"))
+    check("未开通智慧信访的部门：接口 403", c.get("/api/petition/items", headers=J1).status_code == 403
+          and c.post("/api/petition/extract", headers=AG, json={"text": "反映张某某收受礼金"}).status_code == 403)
+    check("平台管理员看不到部门信访件", pid not in ids(c.get("/api/petition/items", params={"q": TAG}, headers=A).json()))
+    check("别部门不能删本部门的信访件", c.delete(f"/api/petition/items/{pid}", headers=A).status_code == 404)
+    rel = c.post("/api/integrity/relations", headers=J1, json={"person": f"测{TAG}", "related_name": f"亲{TAG}", "relation_type": "亲属"}).json().get("id")
+    p2 = c.get("/api/integrity/profile", params={"name": f"测{TAG}"}, headers=SC).json()
+    check("廉政画像的关系只在本部门（审查调查室看不到第一监督检查室录入的）", rel and not p2.get("relations")
+          and c.delete(f"/api/integrity/relations/{rel}", headers=SC).status_code == 404)
+    check("线索研判只关联本部门记录", all(r["kind"] in ("案件线索", "信访件") for r in c.post(
+        "/api/clue/analyze", headers=J1, json={"text": f"反映张某某{TAG}收受礼金两万元，有转账记录"}).json().get("related", [])))
+    c.delete(f"/api/integrity/relations/{rel}", headers=J1)
+    c.delete(f"/api/petition/items/{pid}", headers=XF)
+    check("工作台按开通的板块显示台账", "petition" in {t["module"] for t in c.get("/api/workbench", headers=XF).json()["tools"]}
+          and "petition" not in {t["module"] for t in c.get("/api/workbench", headers=J1).json()["tools"]})
+
+    # ---------------- 18. 清风智鉴：公共库管理员维护、全部门可查；本部门资料只本部门可见 ----------------
+    def kb_up(h, name, text):
+        return c.post("/api/kb/import", headers=h, files=[("files", (name, text.encode("utf-8"), "text/plain"))],
+                      data={"doc_type": "auto", "line": "", "source": "自检"}).json()
+    pub = kb_up(A, f"关于严肃换届纪律的通知{TAG}.txt", f"为严肃换届纪律{TAG}，严禁拉票贿选，严禁买官卖官。违者依照纪律处分条例严肃处理。")
+    pub_id = (pub.get("added") or [{}])[0].get("id")
+    check("管理员导入进公共库、自动编号与打标", pub_id and (pub["added"][0]["code"] or "").startswith("KB-")
+          and pub["added"][0]["tags"], json.dumps(pub.get("added"), ensure_ascii=False)[:160])
+    mine = kb_up(XF, f"信访受理工作细则{TAG}.txt", f"信访件受理{TAG}：实名举报应在十五个工作日内告知受理情况。")
+    mid = (mine.get("added") or [{}])[0].get("id")
+    check("部门导入进本部门资料（KB-BM）", mid and "-BM-" in (mine["added"][0]["code"] or ""))
+    seen = lambda h: ids(c.get("/api/kb/docs", params={"q": TAG, "size": 50}, headers=h).json())  # noqa: E731
+    check("公共库全部门可查；本部门资料别部门、平台管理员都看不到", pub_id in seen(J1) and pub_id in seen(XF)
+          and mid in seen(XF) and mid not in seen(J1) and mid not in seen(A)
+          and c.get(f"/api/kb/docs/{mid}", headers=J1).status_code == 404)
+    r = c.post("/api/kb/batch", headers=XF, json={"ids": [pub_id], "action": "delete"}).json()
+    check("部门不能删改公共库（批量操作跳过并说明原因）", r.get("done") == 0 and r.get("skipped")
+          and c.put(f"/api/kb/docs/{pub_id}", headers=XF, json={"tags": ["x"]}).status_code == 403)
+    r = c.post("/api/kb/batch", headers=J1, json={"ids": [mid], "action": "delete"}).json()
+    check("别部门批量删除本部门资料：当作不存在", r.get("done") == 0 and r.get("missing") == 1 and mid in seen(XF))
+    b = c.post("/api/kb/brief", headers=XF, json={"ids": [pub_id, mid]}).json()
+    check("删除前核对清单标出能删的与会跳过的", {x["id"]: x["writable"] for x in b["items"]} == {pub_id: False, mid: True})
+    check("委领导只读：能查、不能导入", LD and c.get("/api/kb/docs", headers=LD).status_code == 200
+          and c.post("/api/kb/import", headers=LD, files=[("files", ("x.txt", b"abc", "text/plain"))]).status_code == 403)
+    again = kb_up(XF, f"信访受理工作细则{TAG}.txt", f"信访件受理{TAG}：实名举报应在十五个工作日内告知受理情况。")
+    check("重复导入先暂存待确认，不直接入库", not again.get("added") and again.get("duplicates"))
+    c.post("/api/kb/import/confirm", headers=XF, json={"items": [{"token": d["token"], "action": "skip"} for d in again["duplicates"]]})
+
+    # ---------------- 19. 知识库管理工具：星链云图、下钻、标签规范、导出、重建索引 ----------------
+    g = c.get("/api/kb/graph", params={"mode": "tag"}, headers=XF).json()
+    check("星链云图：热度最高的节点居中（不写死），节点带至多 3 篇证据文档", bool(g["nodes"])
+          and next(n for n in g["nodes"] if n["key"] == g["center"])["heat"] == max(n["heat"] for n in g["nodes"])
+          and all(len(n["docs"]) <= 3 for n in g["nodes"]))
+    ge = c.get("/api/kb/graph", params={"mode": "entity"}, headers=XF).json()
+    check("实体模式如实给出识别率与噪声数，节点只有人物 / 机构 / 法规", {"entity_rate", "entity_noise", "docs_with_entities"} <= set(ge["quality"])
+          and all(n["type"] in ("人物", "机构", "法规") for n in ge["nodes"]))
+    check("实体下钻：键格式不对返回 400", c.get("/api/kb/entity/detail", params={"key": "张三"}, headers=XF).status_code == 400)
+    auto = [t for t in (mine["added"][0].get("tags") or []) if t]
+    if auto:
+        X, X2 = auto[0], f"{auto[0]}{TAG}"[:30]
+        c.post("/api/kb/tags/rename", headers=XF, json={"tag": X, "new": X2})
+        nd = kb_up(XF, f"信访受理补充说明{TAG}.txt", f"信访件受理补充{TAG}：实名举报应在十五个工作日内告知受理情况，匿名举报按规定处理。")
+        nt = (nd.get("added") or [{}])[0].get("tags") or []
+        check("标签规范在新导入时自动套用（只在本部门）", X2 in nt and X not in nt, f"{X}→{X2}：{nt}")
+        c.post("/api/kb/batch", headers=XF, json={"ids": [x["id"] for x in nd.get("added") or []], "action": "delete"})
+    T1, T2 = f"标{TAG}", f"规{TAG}"
+    c.put(f"/api/kb/docs/{mid}", headers=XF, json={"tags": [T1]})
+    c.post("/api/kb/tags/click", headers=XF, json={"key": T1})
+    td = lambda h: c.get("/api/kb/tags/detail", params={"tag": T1}, headers=h).json()  # noqa: E731
+    check("标签下钻：本部门看得到证据文档和点击热度，别部门看不到", mid in ids(td(XF)["docs"]) and td(XF)["clicks"] == 1
+          and td(J1)["doc_count"] == 0 and td(J1)["clicks"] == 0)
+    r = c.post("/api/kb/tags/rename", headers=XF, json={"tag": T1, "new": T2}).json()
+    al = lambda h: c.get("/api/kb/tags/stats", headers=h).json()["aliases"]  # noqa: E731
+    check("标签规范：只改本部门文档并留下别名，别部门看不到这条别名", r.get("count") == 1
+          and any(a["alias"] == T1 and a["canonical"] == T2 and a["scope"] == "本部门" for a in al(XF))
+          and not any(a["alias"] == T1 for a in al(J1)))
+    check("只读账号不能做标签规范、导出、重建索引", c.post("/api/kb/tags/rename", headers=LD, json={"tag": T2, "new": T1}).status_code == 403
+          and c.get("/api/kb/export", headers=LD).status_code == 403 and c.post("/api/kb/reindex", headers=LD).status_code == 403)
+    ex = lambda h: {x["编号"] for x in c.get("/api/kb/export", params={"fmt": "json"}, headers=h).json()["rows"]}  # noqa: E731
+    mcode = mine["added"][0]["code"]
+    check("数据导出只含当前账号看得到的条目（不含正文）", mcode in ex(XF) and mcode not in ex(J1) and mcode not in ex(A)
+          and "正文" not in c.get("/api/kb/export", params={"fmt": "json"}, headers=XF).json()["columns"])
+    check("CSV 导出带 BOM（Excel 直接打开不乱码）", c.get("/api/kb/export", params={"fmt": "csv"}, headers=XF).content.startswith("﻿".encode()))
+    check("重建索引只处理自己维护的文档", c.post("/api/kb/reindex", headers=XF).json().get("count", 0) >= 1
+          and c.post("/api/kb/reindex", headers=J1).json().get("count") == c.get("/api/kb/docs", params={"scope": "dept"}, headers=J1).json()["total"])
+    check("纯文本正文下载：本部门可下，别部门 404", TAG in c.get(f"/api/kb/docs/{mid}/text", headers=XF).text
+          and c.get(f"/api/kb/docs/{mid}/text", headers=J1).status_code == 404)
+    check("版本关联填不存在的编号：明确报错", c.put(f"/api/kb/docs/{mid}", headers=XF, json={"supersedes_code": f"KB-NO-{TAG}"}).status_code == 400)
+    check("知识库操作写入审计（标签规范、导出、重建索引）", {"kb_tag_rename", "kb_export", "kb_reindex"} <= {x["action"] for x in c.get(
+        "/api/kb/governance/audit", headers=XF).json()["items"]})
+    for a in al(XF):
+        if a["writable"] and TAG in a["canonical"]:
+            c.delete(f"/api/kb/tags/aliases/{a['id']}", headers=XF)
+    check("删除标签规范（只能删自己维护的）", not any(TAG in a["canonical"] for a in al(XF)))
+    check("本部门批量删除自己的资料", c.post("/api/kb/batch", headers=XF, json={"ids": [mid], "action": "delete"}).json().get("done") == 1
+          and mid not in seen(XF))
+    check("管理员删除公共库条目", c.post("/api/kb/batch", headers=A, json={"ids": [pub_id], "action": "delete"}).json().get("done") == 1)
+    check("知识库操作写入审计（导入、删除）", {"kb_import", "kb_delete"} <= {x["action"] for x in c.get(
+        "/api/kb/governance/audit", headers=A).json()["items"]})
+    check("审计哈希链完整（板块与清风智鉴）", c.get("/api/audit/verify", headers=A).json().get("valid") is True)
 
 passed = sum(1 for _, ok, _n in RESULTS if ok)
 print(f"\n部门隔离自检：{passed}/{len(RESULTS)} 通过")

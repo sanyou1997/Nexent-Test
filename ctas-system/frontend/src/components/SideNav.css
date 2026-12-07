@@ -1,0 +1,112 @@
+/* 侧边栏导航（深海军蓝底）：滑动选中指示器、手风琴分组、收起浮出菜单、拖拽排序 */
+.sn { position: relative; padding: 4px 0 12px; user-select: none; }
+.sn-indicator {
+  position: absolute; left: 10px; right: 10px; top: 0;
+  border-radius: 8px; pointer-events: none; opacity: 0; z-index: 0;
+  background: linear-gradient(90deg, rgba(59, 111, 224, 0.45), rgba(59, 111, 224, 0.14));
+  box-shadow: inset 3px 0 0 #8fb0ff, 0 0 0 1px rgba(122, 162, 255, 0.18);
+  transition: transform .28s cubic-bezier(.2, .8, .2, 1), height .28s cubic-bezier(.2, .8, .2, 1), opacity .2s;
+}
+.sn-indicator.show { opacity: 1; }
+.sn-collapsed .sn-indicator { left: 8px; right: 8px; }
+
+.sn-tools { display: flex; gap: 4px; padding: 6px 12px 4px; }
+.sn-tool {
+  flex: 1; font-size: 11px; line-height: 20px; padding: 0 4px; border-radius: 5px; cursor: pointer;
+  color: rgba(203, 213, 225, 0.7); background: rgba(148, 163, 184, 0.08); border: 1px solid rgba(148, 163, 184, 0.14);
+}
+.sn-tool:hover { color: #fff; background: rgba(148, 163, 184, 0.16); }
+.sn-tool.on { color: #1b2f5c; background: var(--cx-gold, #c9a45c); border-color: transparent; font-weight: 600; }
+
+.sn-group-wrap { position: relative; }
+.sn-group {
+  position: relative; z-index: 1;
+  display: flex; align-items: center; gap: 9px;
+  height: 36px; margin: 2px 10px; padding: 0 10px 0 12px; border-radius: 8px;
+  color: rgba(203, 213, 225, 0.86); font-size: 13.5px; cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.sn-group:hover { background: rgba(148, 163, 184, 0.1); color: #fff; }
+.sn-group.has-active { color: #fff; }
+.sn-group.has-active .sn-group-icon { color: #9db8ff; }
+.sn-group-icon { font-size: 15px; width: 16px; display: inline-flex; justify-content: center; color: rgba(203, 213, 225, 0.75); }
+.sn-group-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; letter-spacing: .5px; }
+.sn-group-count {
+  font-size: 10.5px; min-width: 18px; text-align: center; line-height: 16px; border-radius: 8px;
+  color: rgba(203, 213, 225, 0.6); background: rgba(148, 163, 184, 0.12);
+}
+.sn-caret { font-size: 10px; color: rgba(203, 213, 225, 0.5); transition: transform .22s ease; }
+.sn-group.open .sn-caret { transform: rotate(90deg); }
+
+.sn-items { display: grid; transition: grid-template-rows .24s ease; }
+.sn-items-inner { overflow: hidden; min-height: 0; }
+
+.sn-item {
+  position: relative; z-index: 1;
+  display: flex; align-items: center; gap: 9px;
+  height: 34px; margin: 1px 10px 1px 18px; padding: 0 8px 0 14px; border-radius: 7px;
+  color: #c3cddc; font-size: 13px; cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.sn-item.sn-top { margin-left: 10px; height: 38px; font-size: 13.5px; }
+.sn-item:hover { background: rgba(148, 163, 184, 0.1); color: #fff; }
+.sn-item.active { color: #fff; font-weight: 600; }
+.sn-item.active .sn-item-icon { color: #b9ccff; }
+.sn-item-icon { font-size: 14px; width: 16px; display: inline-flex; justify-content: center; color: rgba(203, 213, 225, 0.7); }
+.sn-item-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sn-grip { font-size: 12px; color: rgba(203, 213, 225, 0.35); opacity: 0; cursor: grab; transition: opacity .15s; }
+.sn-item:hover .sn-grip { opacity: 1; }
+.sn-badge {
+  font-size: 10px; line-height: 15px; padding: 0 5px; border-radius: 4px;
+  color: #1b2f5c; background: var(--cx-gold, #c9a45c); font-weight: 600;
+}
+
+/* 拖拽落点提示线 */
+.sn-drop-before::before, .sn-drop-after::after {
+  content: ''; position: absolute; left: 14px; right: 14px; height: 2px; border-radius: 2px;
+  background: #8fb0ff; box-shadow: 0 0 6px rgba(143, 176, 255, 0.8); z-index: 3;
+}
+.sn-drop-before::before { top: -1px; }
+.sn-drop-after::after { bottom: -1px; }
+.sn-item[draggable='true']:active { cursor: grabbing; }
+
+/* ---------------- 收起：图标轨 + 浮出菜单 ---------------- */
+.sn-collapsed { padding-top: 8px; }
+.sn-rail {
+  position: relative; z-index: 1;
+  height: 40px; margin: 3px 8px; border-radius: 9px;
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+  color: rgba(203, 213, 225, 0.78); font-size: 17px; transition: background .15s, color .15s;
+}
+.sn-rail:hover, .sn-rail.hover { background: rgba(148, 163, 184, 0.14); color: #fff; }
+.sn-rail.active { color: #fff; }
+.sn-flyout {
+  position: fixed; left: calc(var(--cx-side-w-c, 64px) + 6px); z-index: 1200;
+  width: 260px; max-height: calc(100vh - 24px); overflow-y: auto;
+  padding: 8px; border-radius: 12px;
+  background: #0f2448; border: 1px solid rgba(122, 162, 255, 0.22);
+  box-shadow: 0 16px 40px rgba(2, 8, 23, 0.45);
+  animation: sn-fly-in .16s ease-out;
+}
+@keyframes sn-fly-in { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+.sn-fly-head { display: flex; gap: 10px; align-items: flex-start; padding: 6px 8px 10px; border-bottom: 1px solid rgba(148, 163, 184, 0.14); margin-bottom: 6px; }
+.sn-fly-icon { font-size: 18px; color: #9db8ff; margin-top: 2px; }
+.sn-fly-title { color: #fff; font-weight: 700; font-size: 14px; letter-spacing: .5px; }
+.sn-fly-desc { color: rgba(203, 213, 225, 0.6); font-size: 11.5px; margin-top: 2px; line-height: 1.5; }
+.sn-fly-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; cursor: pointer; color: #d5dde9; font-size: 13px; }
+.sn-fly-item:hover { background: rgba(148, 163, 184, 0.14); color: #fff; }
+.sn-fly-item.active { background: rgba(59, 111, 224, 0.35); color: #fff; }
+.sn-fly-item .sn-item-icon { margin-top: 2px; }
+.sn-fly-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sn-fly-sub { font-size: 11.5px; color: rgba(203, 213, 225, 0.55); line-height: 1.45; }
+
+/* 拖拽调整宽度的把手 */
+.cx-resizer {
+  position: absolute; top: 0; right: -3px; width: 6px; height: 100%; cursor: col-resize; z-index: 5;
+}
+.cx-resizer::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; background: transparent; transition: background .15s;
+}
+.cx-resizer:hover::after, .cx-resizer.dragging::after { background: rgba(122, 162, 255, 0.7); }
+.cx-shell.resizing, .cx-shell.resizing * { cursor: col-resize !important; user-select: none !important; }
+.cx-shell.resizing .cx-side { transition: none; }

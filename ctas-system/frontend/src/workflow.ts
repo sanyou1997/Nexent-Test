@@ -176,9 +176,9 @@ export const MODULE_GROUPS: { group: string; flows: ModuleFlow[] }[] = [
         ],
       },
       {
-        name: '智能体中心', route: '/agents', goal: '与 Nexent 智能体对话',
+        name: '清风智鉴', route: '/home', goal: '一个对话框完成公文写作、材料处理、数据表格、纪检业务等小任务',
         steps: [
-          { label: '选择智能体提问', by: 'human' },
+          { label: '选技能或直接提问，粘贴 / 导入材料', by: 'human' },
           { label: '智能体作答', by: 'ai', note: '经数据凭证只取本部门数据' },
           { label: '存为文书草稿', by: 'human' },
         ],

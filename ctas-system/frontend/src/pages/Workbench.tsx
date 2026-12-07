@@ -3,7 +3,8 @@ import { Button, Empty, Skeleton, Tag } from 'antd'
 import { BarChartOutlined,
   ReloadOutlined, RobotOutlined, RightOutlined, MessageOutlined, PlusOutlined, FileDoneOutlined, RedoOutlined,
   FileTextOutlined, FileImageOutlined, AudioOutlined, HistoryOutlined, DatabaseOutlined, BankOutlined,
-  ExperimentOutlined, FileSearchOutlined, QuestionCircleOutlined, LockOutlined,
+  ExperimentOutlined, FileSearchOutlined, QuestionCircleOutlined, LockOutlined, MailOutlined, FundOutlined, FlagOutlined,
+  AimOutlined,
 } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
@@ -19,6 +20,7 @@ const SECTION_ICON: Record<string, React.ReactNode> = { trials: <FileDoneOutline
 const TOOL_ICON: Record<string, React.ReactNode> = {
   transcripts: <AudioOutlined />, documents: <FileTextOutlined />, bank: <BankOutlined />,
   supervise: <ExperimentOutlined />, 'historical-reports': <HistoryOutlined />,
+  petition: <MailOutlined />, 'case-ledger': <FundOutlined />, conduct: <FlagOutlined />, inspection: <AimOutlined />,
 }
 /** 不留存数据、即用即走的工具（识别 / 校验 / 问答） */
 const QUICK = [
@@ -69,7 +71,7 @@ export default function Workbench() {
         </div>
         <div className="cx-page-actions">
           <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>刷新</Button>
-          {can('agents') && <Button icon={<RobotOutlined />} onClick={() => nav('/agents')}>智能体中心</Button>}
+          {can('agents') && <Button icon={<RobotOutlined />} onClick={() => nav('/home')}>清风智鉴</Button>}
           {can('trial-dashboard') && <Button icon={<BarChartOutlined />} onClick={() => nav('/trial-dashboard')}>审理统计面板</Button>}
           {!user?.trial_readonly && can('trials') && <Button type="primary" icon={<PlusOutlined />} onClick={() => nav('/trials?create=1')}>新建审理</Button>}
         </div>
@@ -143,7 +145,7 @@ export default function Workbench() {
             {ready ? (
               <>
                 {agents.slice(0, 4).map((a) => (
-                  <div key={a.name} className="cx-mini-agent" onClick={() => nav(`/agents?agent=${encodeURIComponent(a.name)}`)}>
+                  <div key={a.name} className="cx-mini-agent" onClick={() => nav(`/agents/chat?agent=${encodeURIComponent(a.name)}`)}>
                     <div className="cx-agent-avatar sm">{a.display_name.slice(0, 1)}</div>
                     <div className="cx-agent-meta">
                       <div className="cx-agent-name">{a.display_name}{a.name === defaultAgent && <Tag color="gold" bordered={false} style={{ marginLeft: 6 }}>默认</Tag>}</div>
@@ -157,7 +159,7 @@ export default function Workbench() {
                     <div className="cx-card-head" style={{ borderTop: '1px solid var(--cx-border)', fontSize: 13 }}><span>我的最近会话</span></div>
                     {convs.map((c) => (
                       <div key={c.id} className="cx-conv-item" style={{ margin: '0 8px' }}
-                        onClick={() => nav(`/agents?agent=${encodeURIComponent(c.agent_name)}&c=${c.conversation_id}`)}>
+                        onClick={() => nav(`/agents/chat?agent=${encodeURIComponent(c.agent_name)}&c=${c.conversation_id}`)}>
                         <MessageOutlined className="cx-conv-icon" />
                         <div className="cx-conv-meta">
                           <div className="cx-conv-title">{c.title}</div>
@@ -168,7 +170,7 @@ export default function Workbench() {
                   </>
                 )}
                 <div style={{ padding: '10px 14px 14px' }}>
-                  <Button block icon={<RobotOutlined />} onClick={() => nav('/agents')}>进入智能体中心</Button>
+                  <Button block icon={<RobotOutlined />} onClick={() => nav('/home')}>进入清风智鉴</Button>
                 </div>
               </>
             ) : (

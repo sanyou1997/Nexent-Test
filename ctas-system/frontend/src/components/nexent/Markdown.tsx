@@ -20,10 +20,14 @@ function inline(text: string, keyBase: string): ReactNode[] {
     else if (tok.startsWith('[')) {
       const mm = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(tok)
       const href = mm?.[2] || ''
-      const safe = /^(https?:|mailto:|\/)/i.test(href)
+      // 智能体写到 Nexent 工作区的文件（s3://… 或 /nexent/…）只有 Nexent 账号本人能取，平台打不开：显示为文字并说明
+      const workspace = /^(s3:|\/nexent\/)/i.test(href)
+      const safe = !workspace && /^(https?:|mailto:|\/)/i.test(href)
       out.push(safe
         ? <a key={k} href={href} target="_blank" rel="noopener noreferrer">{mm?.[1]}</a>
-        : <span key={k}>{mm?.[1]}</span>)
+        : workspace
+          ? <span key={k} title="文件在智能体工作区，平台暂不能直接下载；可让智能体把内容直接写在回答里">{mm?.[1]}<span className="md-ws">（智能体工作区文件，暂不能直接下载）</span></span>
+          : <span key={k}>{mm?.[1]}</span>)
     } else out.push(<em key={k}>{tok.slice(1, -1)}</em>)
     last = m.index + tok.length
   }

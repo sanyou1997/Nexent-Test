@@ -1,7 +1,8 @@
 """本部门资料库：各部门上传、维护自己的工作资料（只对本部门可见），同步进本部门 Nexent 租户供智能体检索。
 
 - 公共库是平台法规库（平台管理员维护，各部门只读），本接口只管部门私有资料；
-- 行级隔离由 tenancy 统一施加（DeptKbDoc 为 DeptOwned）：查、改、删都只落在本部门；
+- 行级隔离由 tenancy 统一施加：查、改、删都只落在本部门。DeptKbDoc 同时承载清风智鉴的公共库（dept_id 为空），
+  本接口只处理本部门的记录（公共库走 /api/kb）；
 - 原件放 data/dept_kb/<部门 id>/<记录 id><扩展名>，只经由记录下载；
 - 进入智能体的方式与状态见 app/dept_kb.py（部门租户模式下由 sync_dept_kb.sh 同步）。
 """
@@ -18,7 +19,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app import dept_kb, tenancy
+from app import dept_kb, kb_lib, tenancy
 from app.audit import write_log
 from app.database import get_db
 from app.deps import get_current_user
@@ -50,7 +51,7 @@ def _need_dept(db: Session) -> Department:
 
 def _get(db: Session, did: int) -> DeptKbDoc:
     doc = db.get(DeptKbDoc, did)             # 别部门的记录在范围过滤下等同于不存在
-    if doc is None:
+    if doc is None or doc.dept_id is None:   # 公共库记录不归本接口
         raise HTTPException(404, "资料不存在")
     return doc
 
@@ -83,7 +84,7 @@ def overview(db: Session = Depends(get_db), user: User = Depends(get_current_use
         return {**base, "dept": None, "message": NO_DEPT_MSG, "admin": admin,
                 "depts": dept_kb.overview(db) if admin else [], "sync_command": dept_kb.SYNC_CMD if admin else ""}
     st = dept_kb.status(db, d.id)
-    docs = db.query(DeptKbDoc).order_by(DeptKbDoc.id.desc()).all()
+    docs = db.query(DeptKbDoc).filter(DeptKbDoc.dept_id == d.id).order_by(DeptKbDoc.id.desc()).all()
     by_doc = st.pop("by_doc")
     return {**base, "dept": {"id": d.id, "name": d.name}, "link": dept_kb.agent_link(d.id), "sync": st,
             "items": [_out(x, by_doc.get(x.id, "")) for x in docs]}
@@ -114,7 +115,7 @@ def upload(files: list[UploadFile] = File(...), category: str = Form("其他"),
             failed.append({"file": name, "error": f"超过 {MAX_FILE_MB}MB"})
             continue
         sha = hashlib.sha256(data).hexdigest()
-        dup = db.query(DeptKbDoc).filter(DeptKbDoc.sha == sha).first()
+        dup = db.query(DeptKbDoc).filter(DeptKbDoc.dept_id == d.id, DeptKbDoc.sha == sha).first()
         if dup is not None:
             skipped.append({"file": name, "reason": f"本部门资料库已有同一文件：{dup.title}"})
             continue
@@ -134,7 +135,10 @@ def upload(files: list[UploadFile] = File(...), category: str = Form("其他"),
         now = datetime.utcnow()
         doc = DeptKbDoc(title=Path(name).stem[:200] or "资料", category=category, filename=name[:255], size=len(data),
                         text=text, chars=len(text), sha=sha, in_kb=True, note=note[:300], uploaded_by=user.id,
-                        uploader_name=(user.real_name or user.username)[:64], created_at=now, updated_at=now)
+                        uploader_name=(user.real_name or user.username)[:64], created_at=now, updated_at=now,
+                        doc_type="本部门资料", line=category, source="本部门上传", tags_manual={},
+                        code=kb_lib.next_code(db, "本部门资料"))
+        kb_lib.enrich_doc(doc)
         db.add(doc)
         db.flush()                              # 取得 id；dept_id 由范围自动盖章为本部门
         folder = dept_kb.FILE_ROOT / str(doc.dept_id)
@@ -171,9 +175,11 @@ def update(did: int, body: DocPatch, db: Session = Depends(get_db), user: User =
     if body.title is not None and body.title.strip() and body.title.strip() != doc.title:
         changes["title"] = [doc.title, body.title.strip()[:200]]
         doc.title = body.title.strip()[:200]
+        doc.title_norm = kb_lib.title_norm(doc.title)
     if body.category is not None and body.category in CATEGORIES and body.category != doc.category:
         changes["category"] = [doc.category, body.category]
         doc.category = body.category
+        doc.line = body.category
     if body.in_kb is not None and body.in_kb != bool(doc.in_kb):
         changes["in_kb"] = [bool(doc.in_kb), body.in_kb]
         doc.in_kb = body.in_kb

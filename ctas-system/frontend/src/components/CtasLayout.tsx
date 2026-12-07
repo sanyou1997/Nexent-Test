@@ -1,82 +1,24 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Button, Dropdown, Menu, Tooltip } from 'antd'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button, Dropdown, Tooltip, message } from 'antd'
 import {
-  DashboardOutlined, FileDoneOutlined, ApartmentOutlined, FileTextOutlined, RedoOutlined, BarChartOutlined,
-  QuestionCircleOutlined, FileSearchOutlined, FileImageOutlined, AudioOutlined, BookOutlined,
-  SafetyCertificateOutlined, AuditOutlined, TeamOutlined, ApiOutlined, RobotOutlined, LogoutOutlined,
-  MenuFoldOutlined, MenuUnfoldOutlined, UserOutlined, DownOutlined, ScanOutlined,
-  ExperimentOutlined, BankOutlined, HistoryOutlined, ClusterOutlined, LockOutlined, DatabaseOutlined,
-  ControlOutlined, DeploymentUnitOutlined, FileWordOutlined, ToolOutlined, FolderOpenOutlined,
+  SafetyCertificateOutlined, LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined, UserOutlined, DownOutlined,
+  LockOutlined, UndoOutlined,
 } from '@ant-design/icons'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth, ROLE_NAMES, canUseModule } from '../auth'
 import { SystemIntroButton } from './SystemIntroModal'
 import { useNexentStatus } from '../api/nexent'
+import { NAV, moduleOf, onPath, type NavGroup, type NavItem } from '../nav'
+import SideNav, { resetNavPrefs } from './SideNav'
 import './CtasLayout.css'
 
-/** 导航项按所属部门开通的功能模块显示（模块键 = 路由首段，见后端 tenancy.MODULES）；系统管理仅平台管理员。 */
-interface NavItem { key: string; label: string; icon: React.ReactNode; badge?: string }
-interface NavGroup { key: string; label: string; items: NavItem[] }
-
-/** 平台导航：工作台 → 审理辅助（原 CTAS）→ 工具 → 知识与智能 → 系统管理。业务办理模块已下线。 */
-const NAV: NavGroup[] = [
-  {
-    key: 'home', label: '工作台', items: [
-      { key: '/workbench', label: '我的工作台', icon: <DashboardOutlined /> },
-    ],
-  },
-  {
-    key: 'ctas', label: '审理辅助（CTAS）', items: [
-      { key: '/trial-dashboard', label: '审理统计面板', icon: <BarChartOutlined /> },
-      { key: '/trials', label: '审理台账', icon: <FileDoneOutlined /> },
-      { key: '/ctas-materials', label: '送审材料', icon: <ApartmentOutlined /> },
-      { key: '/trials?view=appeal', label: '申诉复查', icon: <RedoOutlined /> },
-      { key: '/trial-data', label: '审理数据管理', icon: <DatabaseOutlined /> },
-    ],
-  },
-  {
-    key: 'mat', label: '材料处理', items: [
-      { key: '/ocr', label: '材料识别', icon: <FileImageOutlined /> },
-      { key: '/transcripts', label: '录音转写', icon: <AudioOutlined /> },
-    ],
-  },
-  {
-    key: 'doc', label: '文书工具', items: [
-      { key: '/documents', label: '文书起草', icon: <FileTextOutlined /> },
-      { key: '/verify', label: '文书校验', icon: <FileSearchOutlined /> },
-    ],
-  },
-  {
-    key: 'ana', label: '数据分析', items: [
-      { key: '/bank', label: '资金流水分析', icon: <BankOutlined /> },
-      { key: '/supervise', label: '数据碰撞', icon: <ExperimentOutlined /> },
-      { key: '/casekit', label: '办案技能包', icon: <ToolOutlined /> },
-    ],
-  },
-  {
-    key: 'kb', label: '知识与智能', items: [
-      { key: '/agents', label: '智能体中心', icon: <RobotOutlined />, badge: 'Nexent' },
-      { key: '/office', label: '办公专区', icon: <FileWordOutlined /> },
-      { key: '/qa', label: '法规问答', icon: <QuestionCircleOutlined /> },
-      { key: '/regulations', label: '法规库', icon: <BookOutlined /> },
-      { key: '/dept-kb', label: '本部门资料库', icon: <FolderOpenOutlined /> },
-      { key: '/historical-reports', label: '历史报告库', icon: <HistoryOutlined /> },
-    ],
-  },
-  {
-    key: 'sys', label: '系统管理', items: [
-      { key: '/admin-console', label: '管理控制台', icon: <ControlOutlined /> },
-      { key: '/llm-resources', label: '大模型资源', icon: <DeploymentUnitOutlined /> },
-      { key: '/departments', label: '部门与权限', icon: <ClusterOutlined /> },
-      { key: '/users', label: '用户管理', icon: <TeamOutlined /> },
-      { key: '/audit', label: '审计日志', icon: <AuditOutlined /> },
-      { key: '/nexent-settings', label: 'Nexent 接入', icon: <ApiOutlined /> },
-      { key: '/recognition-settings', label: '识别服务', icon: <ScanOutlined /> },
-    ],
-  },
-]
-
+/** 导航按 11 个业务板块分组（见 nav.tsx），条目按所属部门开通的功能模块显示；系统管理仅平台管理员。 */
 const COLLAPSE_KEY = 'ctas.nav.collapsed'
+const WIDTH_KEY = 'ctas.nav.width'
+const LAST_GROUP_KEY = 'ctas.nav.lastGroup'
+const W_MIN = 200
+const W_MAX = 380
+const W_DEFAULT = 232
 
 function NexentPill() {
   const nav = useNavigate()
@@ -85,12 +27,16 @@ function NexentPill() {
   const text = state === 'ok' ? `Nexent 已连接 · ${status?.agent_count} 个智能体`
     : state === 'pending' ? 'Nexent 检测中' : state === 'err' ? 'Nexent 连接异常' : 'Nexent 未配置'
   return (
-    <Tooltip title={status?.error || (state === 'ok' ? '点击进入智能体中心' : '')}>
-      <button className={`cx-pill cx-pill-${state}`} onClick={() => nav('/agents')}>
+    <Tooltip title={status?.error || (state === 'ok' ? '点击进入清风智鉴' : '')}>
+      <button className={`cx-pill cx-pill-${state}`} onClick={() => nav('/home')}>
         <span className="cx-pill-dot" />{text}
       </button>
     </Tooltip>
   )
+}
+
+function readNum(k: string, d: number) {
+  try { const v = Number(localStorage.getItem(k)); return v >= W_MIN && v <= W_MAX ? v : d } catch { return d }
 }
 
 export default function CtasLayout() {
@@ -101,35 +47,69 @@ export default function CtasLayout() {
     try { return localStorage.getItem(COLLAPSE_KEY) === '1' } catch { return false }
   })
   useEffect(() => { try { localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0') } catch { /* ignore */ } }, [collapsed])
+  const [width, setWidth] = useState(() => readNum(WIDTH_KEY, W_DEFAULT))
+  const [resizing, setResizing] = useState(false)
+  const [navVer, setNavVer] = useState(0)
+  const lastGroup = useRef<string>(sessionStorage.getItem(LAST_GROUP_KEY) || '')
 
   const groups = useMemo(() => NAV.map((g) => ({
-    ...g, items: g.items.filter((i) => canUseModule(user, i.key.slice(1).split('?')[0])),
+    ...g, items: g.items.filter((i) => (i.section ? i.section.some((e) => canUseModule(user, e.mod)) : canUseModule(user, moduleOf(i.path)))),
   })).filter((g) => g.items.length), [user])
 
+  // 当前页面：按「路径 + view 参数」取最长匹配；同一页面出现在多个板块时优先最近点过的板块
   const current = useMemo(() => {
-    // 带查询参数的入口（同一页面的不同视图）优先按「路径 + 参数」匹配
     const view = new URLSearchParams(loc.search).get('view')
-    const full = view ? `${loc.pathname}?view=${view}` : ''
-    for (const g of groups) for (const i of g.items) if (full && i.key === full) return { g, i }
-    for (const g of groups) for (const i of g.items) if (loc.pathname === i.key || loc.pathname.startsWith(i.key + '/')) return { g, i }
-    return null
+    const here = loc.pathname + (view ? `?view=${view}` : '')
+    let best: { g: NavGroup; i: NavItem; score: number } | null = null
+    for (const g of groups) {
+      for (const i of g.items) {
+        const p = i.path
+        const hit = p.includes('?') ? here === p
+          : onPath(loc.pathname, p) || !!i.section?.some((e) => onPath(loc.pathname, e.path))
+        if (!hit) continue
+        const score = p.length * 10 + (g.key === lastGroup.current ? 1 : 0)
+        if (!best || score > best.score) best = { g, i, score }
+      }
+    }
+    return best
   }, [groups, loc.pathname, loc.search])
 
-  const menuItems = groups.map((g) => ({
-    type: 'group' as const,
-    key: g.key,
-    label: collapsed ? null : g.label,
-    children: g.items.map((i) => ({
-      key: i.key,
-      icon: i.icon,
-      label: (
-        <span className="cx-nav-label">
-          {i.label}
-          {i.badge && <span className="cx-nav-badge">{i.badge}</span>}
-        </span>
-      ),
-    })),
-  }))
+  // 一个菜单项对应多个页面（本部门业务、知识库）：页面顶部的切换条，只列本部门开通的
+  const secEntries = useMemo(() => (current?.i.section || []).filter((e) => canUseModule(user, e.mod)), [current, user])
+  const secCur = useMemo(() => secEntries.map((e) => e.path).filter((p) => onPath(loc.pathname, p))
+    .sort((a, b) => b.length - a.length)[0] || '', [secEntries, loc.pathname])
+
+  const go = useCallback((i: NavItem, g: NavGroup) => {
+    lastGroup.current = g.key
+    try { sessionStorage.setItem(LAST_GROUP_KEY, g.key) } catch { /* ignore */ }
+    nav(i.section?.find((e) => canUseModule(user, e.mod))?.path || i.path)
+  }, [nav, user])
+
+  // 拖拽调整侧边栏宽度（双击把手恢复默认）
+  const startResize = (e: React.MouseEvent) => {
+    if (collapsed) return
+    e.preventDefault()
+    const x0 = e.clientX
+    const w0 = width
+    setResizing(true)
+    const move = (ev: MouseEvent) => setWidth(Math.max(W_MIN, Math.min(W_MAX, w0 + ev.clientX - x0)))
+    const up = () => {
+      setResizing(false)
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }
+  useEffect(() => { if (!resizing) try { localStorage.setItem(WIDTH_KEY, String(width)) } catch { /* ignore */ } }, [resizing, width])
+
+  const storeKey = `ctas.nav.${user?.username || 'anon'}`
+  const resetNav = () => {
+    resetNavPrefs(storeKey)
+    setWidth(W_DEFAULT)
+    setNavVer((v) => v + 1)
+    message.success('导航已恢复默认顺序和宽度')
+  }
 
   const userMenu = {
     items: [
@@ -148,38 +128,42 @@ export default function CtasLayout() {
         ),
       },
       { type: 'divider' as const },
+      { key: 'reset', icon: <UndoOutlined />, label: '恢复默认导航', onClick: resetNav },
       { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: () => { logout(); nav('/login') } },
     ],
   }
 
+  const sideStyle = collapsed ? undefined : { width, flexBasis: width }
+
   return (
-    <div className={`cx-shell${collapsed ? ' collapsed' : ''}`}>
+    <div className={`cx-shell${collapsed ? ' collapsed' : ''}${resizing ? ' resizing' : ''}`}>
       <div className="demo-watermark cx-watermark">
         {Array.from({ length: 48 }).map((_, i) => <span key={i}>演示环境 · 模拟数据 · 非涉密</span>)}
       </div>
 
-      <aside className="cx-side">
+      <aside className="cx-side" style={sideStyle}>
         <div className="cx-brand" onClick={() => nav('/workbench')}>
           <div className="cx-brand-logo"><SafetyCertificateOutlined /></div>
           {!collapsed && (
             <div className="cx-brand-text">
               <div className="cx-brand-title">纪检监察业务辅助平台</div>
-              <div className="cx-brand-sub">工具平台 · 审理辅助</div>
+              <div className="cx-brand-sub">部门租户 · 数据隔离</div>
             </div>
           )}
         </div>
         <div className="cx-side-scroll">
-          <Menu
-            mode="inline" theme="dark" className="cx-nav" inlineCollapsed={collapsed}
-            selectedKeys={current ? [current.i.key] : []}
-            items={menuItems}
-            onClick={(e) => nav(e.key)}
-          />
+          <SideNav key={navVer} groups={groups} activeKey={current?.i.key || ''} collapsed={collapsed}
+            storeKey={storeKey} onNavigate={go} />
         </div>
         <div className="cx-side-foot">
           <Button type="text" className="cx-collapse-btn" icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
             onClick={() => setCollapsed(!collapsed)}>{collapsed ? null : '收起导航'}</Button>
         </div>
+        {!collapsed && (
+          <Tooltip title="拖动调整宽度，双击恢复默认" placement="right" mouseEnterDelay={0.6}>
+            <div className={`cx-resizer${resizing ? ' dragging' : ''}`} onMouseDown={startResize} onDoubleClick={() => setWidth(W_DEFAULT)} />
+          </Tooltip>
+        )}
       </aside>
 
       <div className="cx-main">
@@ -211,7 +195,15 @@ export default function CtasLayout() {
           </div>
         </header>
         <main className="cx-content">
-          <div className="route-view cx-route" key={loc.pathname}>
+          {/* 同一板块内切换子页面（如信访的抽取 / 比对 / 质检）不重建页面，输入的材料保留 */}
+          {secEntries.length > 1 && !current?.i.noBar && (
+            <div className="cx-secbar">
+              {secEntries.map((e) => (
+                <button key={e.path} className={`cx-sec${e.path === secCur ? ' on' : ''}`} onClick={() => nav(e.path)}>{e.label}</button>
+              ))}
+            </div>
+          )}
+          <div className="route-view cx-route" key={moduleOf(loc.pathname)}>
             <Outlet />
           </div>
         </main>
