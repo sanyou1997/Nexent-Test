@@ -34,7 +34,7 @@ export default function AgentCenter({ only, title, subtitle }:
   const [cid, setCid] = useState<number | null>(params.get('c') ? Number(params.get('c')) : null)
   const [convs, setConvs] = useState<NexentConversation[]>([])
   const [kw, setKw] = useState('')
-  const [cat, setCat] = useState('all')
+  const [cat, setCat] = useState(() => (CATEGORIES.some((c) => c.key === params.get('cat')) ? params.get('cat')! : 'all'))
   const pool = useMemo(() => (only ? agents.filter((a) => a.name.startsWith(only)) : agents), [agents, only])
   const counts = useMemo(() => {
     const m: Record<string, number> = {}

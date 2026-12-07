@@ -157,7 +157,7 @@ export const MODULE_GROUPS: { group: string; flows: ModuleFlow[] }[] = [
     ],
   },
   {
-    group: '知识与智能',
+    group: '知识库与智能体中心',
     flows: [
       {
         name: '法规问答', route: '/qa', goal: '党纪法规条款级检索问答',
@@ -184,9 +184,9 @@ export const MODULE_GROUPS: { group: string; flows: ModuleFlow[] }[] = [
         ],
       },
       {
-        name: '办公专区', route: '/office', goal: 'Word / Excel / PPT 生成、下载与预览',
+        name: '办公类智能体', route: '/agents/chat?cat=office', goal: 'Word / Excel / PPT 生成、下载与预览（智能体对话的「办公」分类）',
         steps: [
-          { label: '选择办公智能体', by: 'human' },
+          { label: '在智能体对话里选办公智能体', by: 'human' },
           { label: '描述需求或粘贴数据', by: 'human' },
           { label: '生成文档并下载', by: 'ai', note: '产物按部门隔离，链接 7 天有效' },
         ],
