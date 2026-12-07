@@ -274,7 +274,7 @@ export default function Home() {
           )}
           <div className="hm-links">
             <a onClick={() => nav('/agents/chat')}><HistoryOutlined /> 历史会话</a>
-            <a onClick={() => nav('/workbench')}><AppstoreOutlined /> 我的工作台</a>
+            {user?.role !== 'staff' && <a onClick={() => nav('/workbench')}><AppstoreOutlined /> 我的工作台</a>}
             <a onClick={() => setAll(true)}><PlusOutlined /> 全部 {AGENTS.length} 个技能</a>
           </div>
         </div>

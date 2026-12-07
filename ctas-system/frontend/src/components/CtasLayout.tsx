@@ -8,7 +8,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth, ROLE_NAMES, canUseModule } from '../auth'
 import { SystemIntroButton } from './SystemIntroModal'
 import { useNexentStatus } from '../api/nexent'
-import { NAV, moduleOf, onPath, type NavGroup, type NavItem } from '../nav'
+import { BIZ_GROUP, BIZ_MODULES, NAV, moduleOf, onPath, type NavGroup, type NavItem } from '../nav'
 import SideNav, { resetNavPrefs } from './SideNav'
 import './CtasLayout.css'
 
@@ -52,9 +52,18 @@ export default function CtasLayout() {
   const [navVer, setNavVer] = useState(0)
   const lastGroup = useRef<string>(sessionStorage.getItem(LAST_GROUP_KEY) || '')
 
-  const groups = useMemo(() => NAV.map((g) => ({
-    ...g, items: g.items.filter((i) => (i.section ? i.section.some((e) => canUseModule(user, e.mod)) : canUseModule(user, moduleOf(i.path)))),
-  })).filter((g) => g.items.length), [user])
+  // 菜单：平台管理员（及委领导）每个业务模块一个一级菜单；业务人员把本部门开通的功能合成「本部门业务」，不显示「我的工作台」
+  const groups = useMemo(() => {
+    const ok = (i: NavItem) => (i.section ? i.section.some((e) => canUseModule(user, e.mod)) : canUseModule(user, moduleOf(i.path)))
+    const staff = user?.role === 'staff'
+    const biz = BIZ_MODULES.map((g) => ({ ...g, items: g.items.filter(ok) })).filter((g) => g.items.length)
+    const bizGroups: NavGroup[] = !staff ? biz
+      : biz.length ? [{ ...BIZ_GROUP, items: biz.flatMap((g) => g.items.map((i) => ({ ...i, key: `biz:${i.path}` }))) }] : []
+    const rest = NAV.map((g) => ({ ...g, items: g.items.filter((i) => ok(i) && !(staff && i.path === '/workbench')) }))
+      .filter((g) => g.items.length)
+    const home = rest.filter((g) => g.key === 'home')
+    return [...home, ...bizGroups, ...rest.filter((g) => g.key !== 'home')]
+  }, [user])
 
   // 当前页面：按「路径 + view 参数」取最长匹配；同一页面出现在多个板块时优先最近点过的板块
   const current = useMemo(() => {

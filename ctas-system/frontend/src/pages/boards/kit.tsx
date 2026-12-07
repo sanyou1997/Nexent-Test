@@ -1,37 +1,29 @@
 import { ReactNode, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Empty, Input, Select, Space, Tag, Tooltip, Upload, message } from 'antd'
 import { CopyOutlined, ImportOutlined, RobotOutlined, StopOutlined, ThunderboltOutlined, ClearOutlined } from '@ant-design/icons'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import { api, errMsg } from '../../api/client'
 import { streamChat, useNexentAgents, useNexentStatus } from '../../api/nexent'
 import Markdown from '../../components/nexent/Markdown'
 import './boards.css'
 
-/** 板块页面外壳：标题 + 说明 + 子页面切换（与侧边栏同步，子页面 = 路由第二段）。 */
+/** 板块页面外壳：标题 + 说明。子页面（路由第二段）就是侧边栏的二级菜单，标题后显示当前功能名。 */
 export function BoardPage({ icon, title, sub, base, tabs, extra, children }: {
   icon: ReactNode; title: string; sub: string; base: string
   tabs?: { key: string; label: ReactNode }[]; extra?: ReactNode; children: ReactNode
 }) {
-  const nav = useNavigate()
   const loc = useLocation()
   const cur = loc.pathname.slice(base.length).replace(/^\//, '').split('/')[0] || ''
+  const tab = tabs && tabs.length > 1 ? tabs.find((t) => t.key === cur) : undefined
   return (
     <div className="cx-page bd-page">
       <div className="cx-page-head">
         <div>
-          <div className="cx-page-title">{icon} {title}</div>
+          <div className="cx-page-title">{icon} {title}{tab && <span className="bd-title-sub"> · {tab.label}</span>}</div>
           <div className="cx-page-sub">{sub}</div>
         </div>
         {extra && <div className="cx-page-actions">{extra}</div>}
       </div>
-      {tabs && tabs.length > 1 && (
-        <div className="bd-tabs">
-          {tabs.map((t) => (
-            <button key={t.key} className={`bd-tab${t.key === cur ? ' active' : ''}`}
-              onClick={() => nav(t.key ? `${base}/${t.key}` : base)}>{t.label}</button>
-          ))}
-        </div>
-      )}
       {children}
     </div>
   )
