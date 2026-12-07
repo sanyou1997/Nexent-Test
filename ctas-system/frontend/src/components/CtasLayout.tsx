@@ -59,8 +59,14 @@ export default function CtasLayout() {
     const biz = BIZ_MODULES.map((g) => ({ ...g, items: g.items.filter(ok) })).filter((g) => g.items.length)
     const bizGroups: NavGroup[] = !staff ? biz
       : biz.length ? [{ ...BIZ_GROUP, items: biz.flatMap((g) => g.items.map((i) => ({ ...i, key: `biz:${i.path}` }))) }] : []
-    const rest = NAV.map((g) => ({ ...g, items: g.items.filter((i) => ok(i) && !(staff && i.path === '/workbench')) }))
-      .filter((g) => g.items.length)
+    const admin = user?.role === 'admin'
+    const maintainer = admin || (staff && !!user?.dept_id)        // 能维护知识库资料：平台管理员（公共库）、有部门的业务人员（本部门）
+    const rest = NAV.map((g) => ({
+      ...g,
+      items: g.items.filter((i) => ok(i) && !(staff && i.path === '/workbench') && !(i.maint && !maintainer))
+        // 平台管理员看各部门资料库的概况（只有份数与同步状态）
+        .map((i) => (admin && i.path === '/dept-kb' ? { ...i, label: '各部门资料库', desc: '各部门私有库的份数与同步状态' } : i)),
+    })).filter((g) => g.items.length)
     const home = rest.filter((g) => g.key === 'home')
     return [...home, ...bizGroups, ...rest.filter((g) => g.key !== 'home')]
   }, [user])

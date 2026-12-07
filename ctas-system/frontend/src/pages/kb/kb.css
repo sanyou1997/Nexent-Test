@@ -9,78 +9,8 @@
 .kbs *, .kbs *::before, .kbs *::after { box-sizing: border-box; }
 .kbs h1, .kbs h2, .kbs h3, .kbs h4, .kbs p, .kbs ul { margin: 0; padding: 0; }
 
-/* 外框：铺满平台内容区（抵消内容区留白），左侧工具栏 + 主区域 */
-.kbx-app { display: flex; margin: -20px -24px -28px; min-height: calc(100vh - 56px); background: #f4f6fa; --sideW: 236px; position: relative; }
-.cx-route:has(> .kbx-app) { max-width: none; }
-.kbx-app .main.embed { max-width: none; padding: 20px 24px 28px; }
-
-/* ===== 侧边栏：滑动指示 / 折叠 / 手风琴 / 悬浮菜单 / 拖拽调宽 / 拖拽排序 ===== */
-.kbs.side { width: var(--sideW); flex-shrink: 0; position: sticky; top: 0; height: calc(100vh - 56px); color: #cbd5e1;
-  background: linear-gradient(168deg, #142042 0%, #0d172f 45%, #091122 100%);
-  border-right: 1px solid rgba(148, 180, 255, .13); box-shadow: 10px 0 34px rgba(4, 9, 22, .2);
-  transition: width .28s cubic-bezier(.2, .85, .25, 1); z-index: 20; display: flex; flex-direction: column; overflow: visible; }
-.kbs.side::before { content: ''; position: absolute; inset: 0; pointer-events: none;
-  background: radial-gradient(circle at 18% 2%, rgba(59, 130, 246, .20), transparent 52%),
-              radial-gradient(circle at 0% 88%, rgba(99, 102, 241, .13), transparent 55%); }
-.kbs.side > * { position: relative; z-index: 1; }
-.kbs .logo { height: 74px; padding: 18px 40px 16px 20px; font-size: 15.5px; font-weight: 650; color: #fff; display: flex; align-items: center;
-  border-bottom: 1px solid rgba(255, 255, 255, .07); letter-spacing: .3px; white-space: nowrap; flex-shrink: 0; }
-.kbs .logo .mark { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px;
-  background: linear-gradient(135deg, #60a5fa, #4f46e5); margin-right: 10px; font-size: 15px; flex-shrink: 0; box-shadow: 0 4px 14px rgba(79, 70, 229, .4); }
-.kbs .logo .lt { display: flex; flex-direction: column; line-height: 1.25; overflow: hidden; }
-.kbs .logo .lt small { font-size: 10.5px; color: #7f91b4; font-weight: 400; margin-top: 3px; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; }
-.kbs .side-toggle { position: absolute; right: 9px; top: 25px; width: 24px; height: 24px; border-radius: 7px; cursor: pointer;
-  border: 1px solid rgba(148, 180, 255, .22); background: rgba(255, 255, 255, .05); color: #9fb2d4; font-size: 13px; line-height: 1; z-index: 5; padding: 0; }
-.kbs .side-toggle:hover { background: rgba(96, 165, 250, .18); color: #fff; border-color: rgba(147, 197, 253, .5); }
-.kbs .nav { padding: 10px 10px 16px; position: relative; flex: 1; overflow: visible; }
-.kbs .nav-indicator { position: absolute; left: 10px; right: 10px; top: 0; height: 40px; border-radius: 11px; opacity: 0; pointer-events: none; z-index: 0;
-  background: linear-gradient(90deg, rgba(59, 130, 246, .44), rgba(99, 102, 241, .14));
-  border: 1px solid rgba(96, 165, 250, .34); box-shadow: 0 0 18px rgba(59, 130, 246, .24), inset 3px 0 0 #60a5fa;
-  transition: transform .38s cubic-bezier(.34, 1.25, .45, 1), height .38s cubic-bezier(.34, 1.25, .45, 1), opacity .2s; }
-.kbs .grp { margin-bottom: 11px; }
-.kbs .grp-hd { display: flex; align-items: center; gap: 8px; padding: 6px 12px; color: #6f819f; font-size: 10.5px; letter-spacing: 1.5px;
-  cursor: pointer; user-select: none; border-radius: 8px; transition: .18s; white-space: nowrap; }
-.kbs .grp-hd:hover { color: #bbcbe8; background: rgba(255, 255, 255, .04); }
-.kbs .grp-hd .chev { margin-left: auto; font-size: 10px; transition: transform .28s ease; }
-.kbs .grp.closed .grp-hd .chev { transform: rotate(-90deg); }
-.kbs .grp-body { overflow: hidden; transition: max-height .3s ease; }
-.kbs .grp.closed .grp-body { max-height: 0 !important; }
-.kbs .nav-link { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin: 2px 0; border-radius: 10px;
-  color: #9fb0cc; text-decoration: none; cursor: pointer; font-size: 13.5px; white-space: nowrap;
-  transition: color .18s, background .18s, transform .18s; }
-.kbs .nav-link:hover { color: #e8f0ff; background: rgba(148, 180, 255, .08); transform: translateX(2px); }
-.kbs .nav-link.on { color: #fff; font-weight: 600; text-shadow: 0 0 12px rgba(147, 197, 253, .45); }
-.kbs .nav-link .ic { width: 20px; text-align: center; font-size: 16px; opacity: .92; flex-shrink: 0; }
-.kbs .nav-link .tx { overflow: hidden; text-overflow: ellipsis; }
-.kbs .nav-link .sc { font-size: 10px; padding: 0 6px; border-radius: 8px; border: 1px solid rgba(148, 180, 255, .25); color: #8fa6c9; margin-left: 2px; }
-.kbs .nav-link .grip { margin-left: auto; opacity: 0; font-size: 11px; color: #62769a; cursor: grab; transition: .15s; }
-.kbs .nav-link:hover .grip { opacity: 1; }
-.kbs .nav-link.drag-over { box-shadow: inset 0 2px 0 #60a5fa; }
-.kbs .nav-link.dragging { opacity: .4; }
-.kbs .flyout { position: absolute; left: calc(100% + 16px); top: -6px; min-width: 195px; padding: 11px 12px; border-radius: 11px;
-  background: rgba(17, 29, 57, .98); border: 1px solid rgba(96, 165, 250, .3); box-shadow: 0 18px 46px rgba(0, 0, 0, .48);
-  color: #dbe7fb; font-size: 12px; opacity: 0; visibility: hidden; transform: translateX(-7px); transition: .18s; pointer-events: none; z-index: 70; white-space: normal; }
-.kbs .flyout b { display: block; color: #fff; font-size: 13px; margin-bottom: 3px; }
-.kbs .flyout p { color: #91a5c6; font-size: 11.5px; line-height: 1.6; }
-.kbs .flyout .fi { display: block; padding: 6px 8px; border-radius: 6px; color: #b8c9e6; cursor: pointer; margin-top: 4px; }
-.kbs .flyout .fi:hover { background: rgba(96, 165, 250, .16); color: #fff; }
-.kbs .nav-link:hover .flyout { opacity: 1; visibility: visible; transform: none; pointer-events: auto; }
-.kbs.side:not(.collapsed) .nav-link:not(.has-fly) .flyout { display: none; }
-.kbs.side.collapsed .logo { justify-content: flex-start; padding-left: 17px; }
-.kbs.side.collapsed .logo .lt, .kbs.side.collapsed .grp-hd .gt, .kbs.side.collapsed .grp-hd .chev,
-.kbs.side.collapsed .nav-link .tx, .kbs.side.collapsed .nav-link .sc, .kbs.side.collapsed .nav-link .grip, .kbs.side.collapsed .side-foot { display: none; }
-.kbs.side.collapsed .grp-hd { justify-content: center; padding-left: 0; padding-right: 0; }
-.kbs.side.collapsed .grp-hd::before { content: '·'; color: #4b5d7d; }
-.kbs.side.collapsed .nav { padding-top: 28px; }
-.kbs.side.collapsed .nav-link { justify-content: center; padding-left: 0; padding-right: 0; }
-.kbs.side.collapsed .side-toggle { right: 50%; transform: translateX(50%); top: 62px; }
-.kbs .resize-handle { position: absolute; right: -3px; top: 0; width: 7px; height: 100%; cursor: col-resize; z-index: 31; }
-.kbs .resize-handle::after { content: ''; position: absolute; left: 2px; top: 0; width: 2px; height: 100%; background: transparent; transition: .2s; }
-.kbs .resize-handle:hover::after, .kbs .resize-handle.dragging::after { background: linear-gradient(180deg, transparent, #60a5fa 35%, #818cf8 65%, transparent); box-shadow: 0 0 12px #3b82f6; }
-.kbs .side-foot { padding: 14px 18px; font-size: 10.5px; color: #5f7190; border-top: 1px solid rgba(255, 255, 255, .06); line-height: 1.7; flex-shrink: 0; }
-
-/* 主区域 */
-.kbx-app .main { flex: 1; padding: 24px 26px 40px; max-width: 1340px; min-width: 0; }
+/* 内容区：菜单在平台侧边栏「知识库」下，这里只放页面内容 */
+.kbx-page { min-width: 0; }
 .kbs .page { animation: kbfade .25s ease; }
 @keyframes kbfade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .kbs .page-head { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
@@ -254,10 +184,6 @@
 .kbs .sync-grid > div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12px; background: #fafbfe; }
 /* 嵌在工具里的法规库 / 本部门资料库原页面 */
 .kbs .embed-page { background: transparent; }
-/* 展开的分组不裁切悬浮菜单；折叠侧栏时分组一律展开 */
-.kbs .grp:not(.closed) .grp-body { overflow: visible; }
-.kbs.side.collapsed .grp.closed .grp-body { max-height: none !important; overflow: visible; }
-.kbs .nav-link .ic { font-style: normal; }
 .kbs .modal .m-foot .sp { flex: 1; }
 .kbs .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 @media (max-width: 1100px) { .kbs .two-col { grid-template-columns: 1fr; } }
