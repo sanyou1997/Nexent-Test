@@ -5,7 +5,9 @@ import {
   ApiOutlined, RobotOutlined, ScanOutlined, ExperimentOutlined, BankOutlined, HistoryOutlined, ClusterOutlined,
   DatabaseOutlined, ControlOutlined, DeploymentUnitOutlined, FileWordOutlined, ToolOutlined,
   HomeOutlined, SafetyCertificateOutlined, SolutionOutlined, ProjectOutlined, SettingOutlined,
-  FileImageFilled, BulbOutlined,
+  FileImageFilled, BulbOutlined, IdcardOutlined, AlertOutlined, FundOutlined, MailOutlined, ProfileOutlined,
+  BranchesOutlined, CheckSquareOutlined, FolderOpenOutlined, ReconciliationOutlined, FieldTimeOutlined, ReadOutlined,
+  FlagOutlined, EditOutlined, CompassOutlined,
 } from '@ant-design/icons'
 
 /**
@@ -38,6 +40,52 @@ export const BIZ_SECTION: SectionEntry[] = [
   { path: '/case-ledger', label: '办案台账与统计', mod: 'case-ledger' },
 ]
 
+/**
+ * 业务模块及其功能（二级菜单）：平台管理员每个模块一个一级菜单；业务部门把本部门开通的合成一个「本部门业务」一级菜单。
+ * 功能 = 板块页面的子页面（地址第二段），与页面内容一一对应。
+ */
+const bz = (group: string, path: string, label: string, icon: ReactNode): NavItem => it(group, path, label, icon)
+export const BIZ_MODULES: NavGroup[] = [
+  { key: 'm-sup', label: '智慧监督', icon: <SafetyCertificateOutlined />, desc: '线索研判、廉政档案、监督预警', items: [
+    bz('m-sup', '/clue', '线索研判', <BulbOutlined />),
+    bz('m-sup', '/integrity', '廉政档案画像', <IdcardOutlined />),
+    bz('m-sup', '/alerts', '监督预警', <AlertOutlined />),
+  ] },
+  { key: 'm-case', label: '智慧办案', icon: <FundOutlined />, desc: '办案台账与统计', items: [
+    bz('m-case', '/case-ledger', '办案台账与统计', <FundOutlined />),
+  ] },
+  { key: 'm-pet', label: '智慧信访', icon: <MailOutlined />, desc: '要素抽取、重复比对、受理质检', items: [
+    bz('m-pet', '/petition', '要素抽取', <ProfileOutlined />),
+    bz('m-pet', '/petition/dup', '重复关联比对', <BranchesOutlined />),
+    bz('m-pet', '/petition/qc', '受理质检', <CheckSquareOutlined />),
+    bz('m-pet', '/petition/library', '信访材料库', <FolderOpenOutlined />),
+  ] },
+  { key: 'm-mgmt', label: '智慧案管', icon: <ReconciliationOutlined />, desc: '台账校验、时限提示、质量评查', items: [
+    bz('m-mgmt', '/case-mgmt', '线索台账校验', <CheckSquareOutlined />),
+    bz('m-mgmt', '/case-mgmt/deadline', '程序时限提示', <FieldTimeOutlined />),
+    bz('m-mgmt', '/case-mgmt/review', '质量评查清单', <FileDoneOutlined />),
+    bz('m-mgmt', '/case-mgmt/board', '统计看板', <BarChartOutlined />),
+    bz('m-mgmt', '/case-mgmt/law', '纪法条款对照', <ReadOutlined />),
+  ] },
+  { key: 'm-cond', label: '智慧党风', icon: <FlagOutlined />, desc: '报表勾稽、监督清单、四风台账', items: [
+    bz('m-cond', '/conduct', '报表勾稽校验', <CheckSquareOutlined />),
+    bz('m-cond', '/conduct/writer', '清单·提纲·通报', <EditOutlined />),
+    bz('m-cond', '/conduct/ledger', '四风问题台账', <DatabaseOutlined />),
+  ] },
+  { key: 'm-insp', label: '智慧巡察', icon: <CompassOutlined />, desc: '资料检索、谈话要点、问题底稿与报告', items: [
+    bz('m-insp', '/inspection', '调阅资料检索', <FileSearchOutlined />),
+    bz('m-insp', '/inspection/talk', '谈话要点', <AudioOutlined />),
+    bz('m-insp', '/inspection/draft', '问题底稿', <EditOutlined />),
+    bz('m-insp', '/inspection/match', '问题—条款—定性', <ReadOutlined />),
+    bz('m-insp', '/inspection/report', '四个聚焦报告', <FileTextOutlined />),
+    bz('m-insp', '/inspection/history', '历史问题比对', <HistoryOutlined />),
+    bz('m-insp', '/inspection/ledger', '巡察台账', <DatabaseOutlined />),
+  ] },
+]
+
+/** 业务部门的一级菜单「本部门业务」：本部门开通的模块的功能，按模块顺序排列 */
+export const BIZ_GROUP: Omit<NavGroup, 'items'> = { key: 'biz', label: '本部门业务', icon: <SolutionOutlined />, desc: '本部门开通的业务功能' }
+
 /** 知识库：知识总览 / 检索 / 导入 / 治理 + 法规库 + 本部门资料库，一个入口（切换在知识库工具自己的侧栏里） */
 export const KB_SECTION: SectionEntry[] = [
   { path: '/kb', label: '知识库', mod: 'kb' },
@@ -47,11 +95,10 @@ export const KB_SECTION: SectionEntry[] = [
 
 export const NAV: NavGroup[] = [
   {
-    key: 'home', label: '首页', icon: <HomeOutlined />, desc: '清风智鉴对话框、工作台、本部门业务',
+    key: 'home', label: '首页', icon: <HomeOutlined />, desc: '清风智鉴对话框、工作台',
     items: [
       it('home', '/home', '清风智鉴', <SafetyCertificateOutlined />, '一个对话框：公文写作、材料处理、数据表格、纪检业务等 41 个小工具', 'AI'),
-      it('home', '/workbench', '我的工作台', <DashboardOutlined />, '本部门的待办、台账与常用工具'),
-      { ...it('home', '/biz', '本部门业务', <SolutionOutlined />, '本部门的业务工具（信访、案管、党风、巡察、监督审查）'), section: BIZ_SECTION },
+      it('home', '/workbench', '我的工作台', <DashboardOutlined />, '平台概况、待办与常用工具'),
     ],
   },
   {

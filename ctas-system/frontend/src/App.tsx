@@ -53,7 +53,7 @@ function RequireModule({ mod, children }: { mod: string; children: React.ReactNo
       status="403"
       title="无权访问"
       subTitle={`${user?.dept_name || '本部门'}未开通该功能模块。如需使用，请联系平台管理员在「部门与权限」中开通。`}
-      extra={<Button type="primary" onClick={() => nav('/workbench')}>返回工作台</Button>}
+      extra={<Button type="primary" onClick={() => nav('/')}>返回首页</Button>}
     />
   )
 }
@@ -167,7 +167,7 @@ export default function App() {
           <Route path="biz" element={<BizIndex />} />
           {ROUTES.map(([path, el]) => <Route key={path} path={NESTED.has(path) ? `${path}/*` : path} element={<RequireModule mod={path}>{el}</RequireModule>} />)}
           {REDIRECTS.map(([from, to]) => <Route key={from} path={from} element={<Navigate to={to} replace />} />)}
-          <Route path="*" element={<Navigate to="/workbench" replace />} />
+          <Route path="*" element={<Landing />} />
         </Route>
       </Routes>
     </AuthProvider>

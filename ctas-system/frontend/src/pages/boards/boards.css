@@ -1,12 +1,6 @@
 /* 业务板块页面（信访 / 案管 / 党风 / 巡察 / 办案 / 监督）与清风智鉴共用样式 */
 .bd-page { padding-bottom: 24px; }
-.bd-tabs { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px; background: #fff; border: 1px solid var(--cx-border); border-radius: 10px; width: fit-content; max-width: 100%; }
-.bd-tab {
-  border: none; background: transparent; padding: 6px 14px; border-radius: 7px; cursor: pointer;
-  font-size: 13px; color: var(--cx-text-2); transition: background .15s, color .15s;
-}
-.bd-tab:hover { background: var(--cx-surface-2); color: var(--cx-text); }
-.bd-tab.active { background: var(--cx-primary); color: #fff; font-weight: 600; box-shadow: 0 2px 6px rgba(29, 78, 216, .25); }
+.bd-title-sub { font-weight: 600; color: var(--cx-text-2); }
 
 .bd-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .bd-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
