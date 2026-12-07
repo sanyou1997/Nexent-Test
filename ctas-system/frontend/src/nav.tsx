@@ -7,7 +7,8 @@ import {
   HomeOutlined, SafetyCertificateOutlined, SolutionOutlined, ProjectOutlined, SettingOutlined,
   FileImageFilled, BulbOutlined, IdcardOutlined, AlertOutlined, FundOutlined, MailOutlined, ProfileOutlined,
   BranchesOutlined, CheckSquareOutlined, FolderOpenOutlined, ReconciliationOutlined, FieldTimeOutlined, ReadOutlined,
-  FlagOutlined, EditOutlined, CompassOutlined,
+  FlagOutlined, EditOutlined, CompassOutlined, RadarChartOutlined, TableOutlined, BookOutlined, FolderOutlined,
+  CloudUploadOutlined, SafetyOutlined,
 } from '@ant-design/icons'
 
 /**
@@ -20,8 +21,10 @@ export interface NavItem {
   key: string; path: string; label: string; icon: ReactNode; desc?: string; badge?: string
   /** 一个菜单项对应多个页面：只要开通了其中一个就显示，点击进入第一个可用的；页面顶部显示切换条 */
   section?: SectionEntry[]
-  /** 页面自带二级导航（知识库管理工具的侧栏），不显示顶部切换条 */
+  /** 页面自带二级导航，不显示顶部切换条 */
   noBar?: boolean
+  /** 维护类入口：只对能维护资料的账号显示（平台管理员、有部门的业务人员） */
+  maint?: boolean
 }
 export interface NavGroup { key: string; label: string; icon: ReactNode; desc: string; items: NavItem[] }
 
@@ -86,13 +89,6 @@ export const BIZ_MODULES: NavGroup[] = [
 /** 业务部门的一级菜单「本部门业务」：本部门开通的模块的功能，按模块顺序排列 */
 export const BIZ_GROUP: Omit<NavGroup, 'items'> = { key: 'biz', label: '本部门业务', icon: <SolutionOutlined />, desc: '本部门开通的业务功能' }
 
-/** 知识库：知识总览 / 检索 / 导入 / 治理 + 法规库 + 本部门资料库，一个入口（切换在知识库工具自己的侧栏里） */
-export const KB_SECTION: SectionEntry[] = [
-  { path: '/kb', label: '知识库', mod: 'kb' },
-  { path: '/regulations', label: '法规库', mod: 'regulations' },
-  { path: '/dept-kb', label: '本部门资料库', mod: 'dept-kb' },
-]
-
 export const NAV: NavGroup[] = [
   {
     key: 'home', label: '首页', icon: <HomeOutlined />, desc: '清风智鉴对话框、工作台',
@@ -134,9 +130,20 @@ export const NAV: NavGroup[] = [
     ],
   },
   {
-    key: 'kb', label: '知识与智能', icon: <BulbOutlined />, desc: '知识库、法规问答、智能体对话、办公专区',
+    key: 'kbase', label: '知识库', icon: <DeploymentUnitOutlined />, desc: '法规、理论文章、知识参考、本部门资料：检索、导入、治理',
     items: [
-      { ...it('kb', '/kb', '知识库', <DeploymentUnitOutlined />, '法规、理论文章、知识参考、本部门资料：检索、导入、治理'), section: KB_SECTION, noBar: true },
+      it('kbase', '/kb', '知识总览', <RadarChartOutlined />, '知识总量、星链云图、快捷操作'),
+      it('kbase', '/kb/work', '知识库工作台', <TableOutlined />, '检索即筛选、使用热度榜、批量维护'),
+      it('kbase', '/regulations', '法规库', <BookOutlined />, '党内法规与国家法律：条文检索、有效性核对，全部门共用'),
+      it('kbase', '/dept-kb', '本部门资料库', <FolderOutlined />, '只有本部门可见，可同步进本部门智能体知识库'),
+      { ...it('kbase', '/kb/import', '导入整理', <CloudUploadOutlined />, '批量导入、自动打标、导入前查重'), maint: true },
+      { ...it('kbase', '/kb/govern', '数据治理', <SafetyOutlined />, '质检缺口、标签治理、重复检测、操作审计'), maint: true },
+      { ...it('kbase', '/kb/settings', '知识库设置', <SettingOutlined />, '识别引擎、检索索引、智能体同步、数据导出'), maint: true },
+    ],
+  },
+  {
+    key: 'kb', label: '知识与智能', icon: <BulbOutlined />, desc: '法规问答、智能体对话、办公专区、历史报告',
+    items: [
       it('kb', '/qa', '法规问答', <QuestionCircleOutlined />, '依据法规库作答，条款可溯源'),
       it('kb', '/agents/chat', '智能体对话', <RobotOutlined />, '与已发布的智能体多轮对话，历史会话', 'Nexent'),
       it('kb', '/office', '办公专区', <FileWordOutlined />, 'Word / Excel / PPT 生成'),
