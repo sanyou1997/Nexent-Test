@@ -12,7 +12,7 @@ import {
 } from '@ant-design/icons'
 
 /**
- * 导航：平台原有分组（审理辅助 / 材料处理 / 文书工具 / 数据分析 / 知识库 / 智能体中心 / 系统管理），
+ * 导航：平台原有分组（智慧审理 / 材料处理 / 文书工具 / 数据分析 / 知识库 / 智能体中心 / 系统管理），
  * 首页是「清风智鉴」对话框（办公和业务小工具都收在里面），各部门自己的业务工具收在一个「本部门业务」入口里。
  * 模块键 = 路由首段（后端 tenancy.MODULES），按部门开通的模块显示。
  */
@@ -98,7 +98,7 @@ export const NAV: NavGroup[] = [
     ],
   },
   {
-    key: 'ctas', label: '审理辅助（CTAS）', icon: <AuditOutlined />, desc: '审理台账、送审材料、申诉复查',
+    key: 'ctas', label: '智慧审理', icon: <AuditOutlined />, desc: '审理台账、送审材料、申诉复查',
     items: [
       it('ctas', '/trial-dashboard', '审理统计面板', <BarChartOutlined />),
       it('ctas', '/trials', '审理台账', <FileDoneOutlined />),

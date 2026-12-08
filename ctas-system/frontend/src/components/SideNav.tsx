@@ -54,6 +54,13 @@ export default function SideNav({ groups: raw, activeKey, collapsed, storeKey, o
   }, [activeGroup, accordion])
 
   const toggle = (k: string) => setOpen((o) => (o.includes(k) ? o.filter((x) => x !== k) : accordion ? [k] : [...o, k]))
+  // 点一级菜单：不是当前所在板块时，直接进入它的第一个二级页面并展开（同一帧里收起旧板块，避免旧页面残留、菜单上下跳）；
+  // 点当前所在板块只做展开 / 收起
+  const clickGroup = (g: NavGroup) => {
+    if (g.key === activeGroup || !g.items.length) { toggle(g.key); return }
+    setOpen((o) => (accordion ? [g.key] : o.includes(g.key) ? o : [...o, g.key]))
+    onNavigate(g.items[0], g)
+  }
 
   // ---------------- 选中指示器：滑动到当前条目（所在分组收起时停在分组标题上） ----------------
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -73,9 +80,13 @@ export default function SideNav({ groups: raw, activeKey, collapsed, storeKey, o
   }, [activeKey, activeGroup])
   // 只在当前项、分组展开、排序或收起状态变化时量（不带依赖会每次渲染都量，路由切换时可能触发无限重渲染）
   useLayoutEffect(() => { measure() }, [measure, open, groups, collapsed])
+  // 分组展开 / 收起动画期间逐帧跟随（只在动画开始、结束各量一次会让指示器先停在半路再跳一下）
   useEffect(() => {
-    const t = window.setTimeout(measure, 260)          // 等分组展开动画结束再量一次
-    return () => window.clearTimeout(t)
+    let raf = 0
+    const end = performance.now() + 320
+    const step = () => { measure(); if (performance.now() < end) raf = requestAnimationFrame(step) }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
   }, [open, collapsed, measure])
 
   // ---------------- 拖拽排序 ----------------
@@ -148,7 +159,7 @@ export default function SideNav({ groups: raw, activeKey, collapsed, storeKey, o
           <div key={g.key} data-nav-group={g.key}
             className={`sn-rail${g.key === activeGroup ? ' active' : ''}${fly?.group === g.key ? ' hover' : ''}`}
             onMouseEnter={(e) => showFly(g.key, e.currentTarget)} onMouseLeave={hideFly}
-            onClick={() => { if (g.items.length === 1) onNavigate(g.items[0], g) }}>
+            onClick={() => { if (g.items.length && g.key !== activeGroup) { setFly(null); onNavigate(g.items[0], g) } }}>
             <span className="sn-rail-icon">{g.icon}</span>
           </div>
         ))}
@@ -206,7 +217,7 @@ export default function SideNav({ groups: raw, activeKey, collapsed, storeKey, o
         return (
           <div key={g.key} className={`sn-group-wrap${dropCls(g.key)}`} {...dragProps('group', '', g.key)}>
             <div data-nav-group={g.key} className={`sn-group${isOpen ? ' open' : ''}${g.key === activeGroup ? ' has-active' : ''}`}
-              onClick={() => toggle(g.key)} title={g.desc}>
+              onClick={() => clickGroup(g)} title={g.desc}>
               <span className="sn-group-icon">{g.icon}</span>
               <span className="sn-group-label">{g.label}</span>
               <span className="sn-group-count">{g.items.length}</span>

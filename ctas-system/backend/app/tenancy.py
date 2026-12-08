@@ -5,7 +5,7 @@
   历史报告检索、智能体）与审理辅助系统（原 CTAS 审理辅助专项系统：审理台账、送审材料）。信访、线索、案件、
   党风、巡察、预警督办、廉政档案等业务办理模块和档案数字化已下线（历史数据保留在库中，不再有任何入口）。
 - 部门：第一 / 第二 / 第三监督检查室、审查调查室、案件审理室；系统管理部门放平台管理员与委领导账号。
-- 审理辅助（统计面板、审理台账、送审材料、申诉复查、数据管理）只归案件审理室办理；委领导与平台管理员只读查看。
+- 智慧审理（统计面板、审理台账、送审材料、申诉复查、数据管理）只归案件审理室办理；委领导与平台管理员只读查看。
 
 二、隔离规则（部门 = 隔离单位）
 - 每个部门只看得到本部门上传的数据，以及由这些数据产生的过程与结果数据（识别文本、转写稿、抽取字段、
@@ -57,7 +57,7 @@ SCOPE_KEY = "ctas.scope"
 BYPASS = {"tenancy_bypass": True}
 
 # ============================ 模块目录（前后端共用，前端从接口取） ============================
-# kind：base 始终可用 / ctas 审理辅助系统 / tool 工具 / knowledge 知识库与智能体 / system 仅平台管理员
+# kind：base 始终可用 / ctas 智慧审理 / tool 工具 / knowledge 知识库与智能体 / system 仅平台管理员
 # group：与侧边栏一致的原分组；各部门的业务工具归「本部门业务」（「部门与权限」按它分组）
 MODULES: list[dict] = [
     {"key": "workbench", "label": "我的工作台", "group": "工作台", "kind": "base"},
@@ -69,10 +69,10 @@ MODULES: list[dict] = [
     {"key": "case-mgmt", "label": "智慧案管", "group": "本部门业务", "kind": "tool"},
     {"key": "conduct", "label": "智慧党风", "group": "本部门业务", "kind": "tool"},
     {"key": "inspection", "label": "智慧巡察", "group": "本部门业务", "kind": "tool"},
-    {"key": "trial-dashboard", "label": "审理统计面板", "group": "审理辅助", "kind": "ctas"},
-    {"key": "trials", "label": "审理台账", "group": "审理辅助", "kind": "ctas"},
-    {"key": "ctas-materials", "label": "送审材料", "group": "审理辅助", "kind": "ctas"},
-    {"key": "trial-data", "label": "审理数据管理", "group": "审理辅助", "kind": "ctas"},
+    {"key": "trial-dashboard", "label": "审理统计面板", "group": "智慧审理", "kind": "ctas"},
+    {"key": "trials", "label": "审理台账", "group": "智慧审理", "kind": "ctas"},
+    {"key": "ctas-materials", "label": "送审材料", "group": "智慧审理", "kind": "ctas"},
+    {"key": "trial-data", "label": "审理数据管理", "group": "智慧审理", "kind": "ctas"},
     {"key": "ocr", "label": "材料识别", "group": "材料处理", "kind": "tool"},
     {"key": "transcripts", "label": "录音转写", "group": "材料处理", "kind": "tool"},
     {"key": "documents", "label": "文书起草", "group": "文书工具", "kind": "tool"},
@@ -99,7 +99,7 @@ MODULE_LABEL = {m["key"]: m["label"] for m in MODULES}
 ASSIGNABLE = [m["key"] for m in MODULES if m["kind"] in ("ctas", "tool", "knowledge")]
 ALWAYS = frozenset(m["key"] for m in MODULES if m["kind"] == "base")
 TRIAL_MODULES = frozenset(m["key"] for m in MODULES if m["kind"] == "ctas")
-# 委领导账号可用的模块：审理辅助（只读）+ 知识库 + 智能体中心
+# 委领导账号可用的模块：智慧审理（只读）+ 知识库 + 智能体中心
 LEADER_MODULES = frozenset(ALWAYS | TRIAL_MODULES | {"agents", "qa", "regulations", "historical-reports", "kb"})
 # 业务板块专属模块：默认只开给对应部门（新建库与一次性升级共用），其他部门由平台管理员按需开通
 BOARD_DEFAULTS: dict[str, tuple[str, ...]] = {
@@ -112,7 +112,7 @@ BOARD_DEFAULTS: dict[str, tuple[str, ...]] = {
     "conduct": ("DFZF",),
     "inspection": ("XCB",),
 }
-KIND_LABEL = {"ctas": "审理辅助", "tool": "工具", "knowledge": "知识库与智能体"}
+KIND_LABEL = {"ctas": "智慧审理", "tool": "工具", "knowledge": "知识库与智能体"}
 
 # 接口前缀 → 可访问该接口的模块（具备任一即可）。未列出的为公共服务（识别、文书、法规、智能体对话等），
 # 其数据仍受行级隔离约束。
@@ -161,7 +161,7 @@ DEFAULT_DEPTS = [
     {"code": "SC", "name": "审查调查室", "sort": 40,
      "description": "只看得到本室上传的材料及其识别、分析、生成结果。"},
     {"code": "AJSL", "name": "案件审理室", "sort": 50,
-     "description": "办理审理辅助（统计面板、台账、送审材料、申诉复查、数据管理）；委领导与平台管理员只读查看本室审理数据。"},
+     "description": "办理智慧审理（统计面板、台账、送审材料、申诉复查、数据管理）；委领导与平台管理员只读查看本室审理数据。"},
     # 按业务板块补齐的部门（2026-12）：开通哪些模块由平台管理员在「部门与权限」中调整
     {"code": "XFS", "name": "信访室", "sort": 60,
      "description": "智慧信访：信访件识别、要素抽取、疑似重复比对与受理质检。只看得到本室上传的材料及其处理结果。"},
@@ -733,6 +733,10 @@ def bootstrap(db: Session) -> dict:
             db.add(PlatformMeta(key=LAYOUT_KEY, value=LAYOUT, updated_at=datetime.utcnow()))
         else:
             meta.value, meta.updated_at = LAYOUT, datetime.utcnow()
+    # 「审理辅助」改名「智慧审理」（2026-12）：案件审理室的默认说明跟着改（管理员改写过的说明不含原句，不动）
+    for d in db.query(Department).filter(Department.description.like("办理审理辅助（%")).all():
+        d.description = d.description.replace("办理审理辅助（", "办理智慧审理（", 1)
+        touch(d)
     for u in db.query(User).filter(User.role == "admin", User.dept_id.is_(None)).all():
         u.dept_id = by_code["SYS"]
     db.commit()

@@ -81,7 +81,7 @@ function StageCard({ stage, last }: { stage: MainStage; last?: boolean }) {
 export function SystemIntroModal({ open, onCancel }: { open: boolean; onCancel: () => void }) {
   return (
     <Modal open={open} onCancel={onCancel} footer={null} width={860}
-      title={<Space><ApartmentOutlined style={{ color: '#1d4ed8' }} />系统介绍 · 工具与审理辅助</Space>}>
+      title={<Space><ApartmentOutlined style={{ color: '#1d4ed8' }} />系统介绍 · 工具与智慧审理</Space>}>
         {/* 一、一段简易清晰的介绍 */}
         <Alert type="info" showIcon style={{ marginBottom: 10 }}
           message={<Typography.Text style={{ fontSize: 13 }}>{SYSTEM_INTRO.lead}</Typography.Text>} />
@@ -99,7 +99,7 @@ export function SystemIntroModal({ open, onCancel }: { open: boolean; onCancel: 
         </ul>
 
         <Divider orientation="left" plain style={{ margin: '14px 0 10px' }}>
-          <Space size={6}><ThunderboltOutlined style={{ color: '#b45309' }} />审理辅助主线（原 CTAS 审理辅助系统）</Space>
+          <Space size={6}><ThunderboltOutlined style={{ color: '#b45309' }} />智慧审理主线（原 CTAS 审理辅助系统）</Space>
         </Divider>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
           {MAIN_STAGES.map((s, i) => (
@@ -161,7 +161,7 @@ export function SystemIntroButton({ ghost = false, iconOnly = false }: { ghost?:
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Tooltip title={iconOnly ? '系统介绍 · 工具与审理辅助 · 部门隔离 · 使用声明' : ''}>
+      <Tooltip title={iconOnly ? '系统介绍 · 工具与智慧审理 · 部门隔离 · 使用声明' : ''}>
         <Button ghost={ghost} size="small" icon={<ApartmentOutlined />}
           onClick={() => setOpen(true)} style={iconOnly ? { paddingInline: 7 } : undefined}>
           {iconOnly ? null : '系统介绍'}
