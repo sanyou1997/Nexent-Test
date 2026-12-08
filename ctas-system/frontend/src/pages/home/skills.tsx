@@ -29,7 +29,7 @@ export interface PlazaAgent {
   desc: string
   /** 优先使用的智能体（按顺序取本部门租户里第一个可用的） */
   prefer: string[]
-  /** 按名称片段匹配运维另装的智能体（如 office_ 开头的 PPT / Excel 智能体） */
+  /** 按名称片段匹配运维另装的智能体（如 office_slides 直接生成 PPT 文件）：装了就优先用它，没装再按 prefer */
   match?: string[]
   view?: View
   placeholder: string
@@ -42,11 +42,17 @@ export interface PlazaAgent {
 
 const NO_FAKE = '只依据给出的材料，不得编造人名、数字、文号和事实，缺少的信息用【待补充】标出。'
 const ONLY_TEXT = '只输出结果正文，不要解释过程，不要用代码块包裹。'
+/** 今天的日期（模型不知道今天是哪天，排期类任务要告诉它） */
+const today = () => { const d = new Date(); return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日（星期${'日一二三四五六'[d.getDay()]}）` }
 
 const W = ['ctas_writer', 'ctas_doc_assistant']
 const D = ['ctas_doc_assistant', 'ctas_writer']
 const A = ['ctas_analyst', 'ctas_data_assistant', 'ctas_doc_assistant']
 const L = ['ctas_law_qa', 'ctas_analyst']
+/** 通用办公（翻译、公式、表格、待办、小工具……）：不带工具的办公助手，响应快 */
+const O = ['ctas_office', 'ctas_writer']
+/** 宣教文稿：带法规库、引用条款逐条核对原文的宣教写作助手 */
+const E = ['ctas_edu_writer', 'ctas_doc_assistant', 'ctas_writer']
 
 export const AGENTS: PlazaAgent[] = [
   // ---------------- 公文写作 ----------------
@@ -93,34 +99,34 @@ export const AGENTS: PlazaAgent[] = [
   { key: 'mindmap', name: '思维导图', cat: '文档处理', icon: <ApartmentOutlined />, prefer: D, view: 'mindmap', desc: '把文件或主题梳理成层级大纲，自动画成思维导图',
     placeholder: '粘贴文件，或只写一个主题（如：新修订纪律处分条例的主要变化）……',
     build: (t) => `请把下面的内容梳理成思维导图大纲：用 Markdown，第一行「# 中心主题」，下面用「## 」表示一级分支、「- 」列表（缩进两个空格表示下级）表示更细的要点，层级不超过 4 层，一级分支 4–7 个，每个分支下不超过 6 个要点，每个节点不超过 20 字，不要加引用标注。只输出大纲。\n\n${t}` },
-  { key: 'ppt', name: 'PPT 生成', cat: '文档处理', icon: <FilePptOutlined />, prefer: [], match: ['ppt', 'slide'], view: 'slides', desc: '按材料生成汇报 PPT 的逐页大纲，预览后可导出',
+  { key: 'ppt', name: 'PPT 生成', cat: '文档处理', icon: <FilePptOutlined />, prefer: O, match: ['ppt', 'slide'], view: 'slides', desc: '按材料生成汇报 PPT 的逐页大纲，预览后可导出',
     option: { label: '页数', values: ['8 页左右', '12 页左右', '5 页以内'] }, placeholder: '汇报主题和材料……',
     build: (t, o) => `请把下面的材料做成汇报 PPT，${o || '8 页左右'}。用 Markdown 输出：每页以「## 第N页 标题」开头，下面 3-5 条「- 」要点（每条不超过 30 字），可在页末用「> 」写一句讲稿提示。第一页是封面，最后一页是总结。${NO_FAKE}\n\n${t}` },
   { key: 'keypoints', name: '要点与待办提取', cat: '文档处理', icon: <CheckSquareOutlined />, prefer: D, desc: '从文件中提取工作要点、任务分工和时间节点，生成待办清单',
     placeholder: '粘贴文件或会议纪要……',
     build: (t) => `请从下面的文件中提取：1. 工作要点；2. 待办任务表（任务 | 责任单位/人 | 完成时限 | 原文依据）用 Markdown 表格。只依据原文。\n\n${t}` },
-  { key: 'translate', name: '翻译', cat: '文档处理', icon: <TranslationOutlined />, prefer: D, desc: '中英互译，保留专有名词的规范译法',
-    option: { label: '方向', values: ['译成中文', '译成英文'] }, placeholder: '粘贴需要翻译的文字……',
-    build: (t, o) => `请把下面的文字${o || '译成中文'}，党和国家机构、法规名称使用规范译法。${ONLY_TEXT}\n\n${t}` },
+  { key: 'translate', name: '翻译', cat: '文档处理', icon: <TranslationOutlined />, prefer: O, desc: '中英互译，保留专有名词的规范译法',
+    option: { label: '方向', values: ['自动（中文译英文，外文译中文）', '译成英文', '译成中文'] }, placeholder: '粘贴需要翻译的文字……',
+    build: (t, o) => `请把下面的文字${!o || o.startsWith('自动') ? '翻译：原文是中文就译成英文，是外文就译成中文' : o}，党和国家机构、法规名称使用规范译法。${ONLY_TEXT}\n\n${t}` },
   { key: 'proofread', name: '错别字校对', cat: '文档处理', icon: <AuditOutlined />, prefer: W, desc: '找出错别字、标点、数字和政治性表述问题',
     placeholder: '粘贴需要校对的文字……', link: { path: '/verify', label: '公文校对专页', mod: 'verify' },
     build: (t) => `请校对下面的文字，用 Markdown 表格列出问题：原文 | 建议改为 | 问题类型（错别字 / 标点 / 数字 / 表述不规范 / 政治性表述）。没有问题就说明。\n\n${t}` },
 
   // ---------------- 数据表格 ----------------
-  { key: 'excel', name: 'Excel 表格处理', cat: '数据表格', icon: <FileExcelOutlined />, prefer: ['ctas_data_assistant', 'ctas_analyst'], match: ['excel', 'xlsx'],
+  { key: 'excel', name: 'Excel 表格处理', cat: '数据表格', icon: <FileExcelOutlined />, prefer: O,
     desc: '导入 Excel / CSV：汇总统计、清洗、查重、分组透视，结果以表格给出',
     option: { label: '操作', values: ['汇总统计', '数据清洗（空值、格式不一致）', '查找重复记录', '按类别分组透视', '找出异常值'] }, placeholder: '导入 Excel / CSV，或粘贴表格数据（制表符分隔）……',
     build: (t, o) => `下面是一张表格（制表符分隔，第一行为表头）。请完成「${o || '汇总统计'}」，结果用 Markdown 表格给出，并说明你的处理规则。不要编造表里没有的数据。\n\n${t}` },
-  { key: 'formula', name: 'Excel 公式助手', cat: '数据表格', icon: <FunctionOutlined />, prefer: A, desc: '用大白话描述需求，生成 Excel / WPS 公式并解释',
+  { key: 'formula', name: 'Excel 公式助手', cat: '数据表格', icon: <FunctionOutlined />, prefer: O, desc: '用大白话描述需求，生成 Excel / WPS 公式并解释',
     placeholder: '例如：A 列是身份证号，B 列要算出年龄；C 列金额大于 5 万的标红……',
     build: (t) => `请根据需求给出 Excel / WPS 表格公式（如需条件格式、数据透视也说明操作步骤），逐个解释公式含义，并给出一个示例。\n\n需求：${t}` },
-  { key: 'data_report', name: '数据分析报告', cat: '数据表格', icon: <BarChartOutlined />, prefer: A, desc: '根据统计数据写分析报告：趋势、结构、对比、问题和建议',
+  { key: 'data_report', name: '数据分析报告', cat: '数据表格', icon: <BarChartOutlined />, prefer: O, desc: '根据统计数据写分析报告：趋势、结构、对比、问题和建议',
     placeholder: '粘贴统计数据或表格……', link: { path: '/case-ledger', label: '办案台账统计', mod: 'case-ledger' },
     build: (t) => `请根据下面的统计数据写一份数据分析报告：总体情况、结构分析、同比环比或对比、发现的问题、建议。数字只用材料里的，计算要写出过程。\n\n${t}` },
-  { key: 'chart', name: '图表建议', cat: '数据表格', icon: <CalculatorOutlined />, prefer: A, desc: '根据数据和汇报对象推荐图表类型，给出作图数据',
+  { key: 'chart', name: '图表建议', cat: '数据表格', icon: <CalculatorOutlined />, prefer: O, desc: '根据数据和汇报对象推荐图表类型，给出作图数据',
     placeholder: '粘贴要展示的数据，说明给谁看……',
     build: (t) => `请为下面的数据推荐 2-3 种最合适的图表（说明理由），并给出每种图表可直接粘贴进 Excel 作图的数据表（Markdown 表格）。\n\n${t}` },
-  { key: 'bank', name: '银行流水分析', cat: '数据表格', icon: <BankOutlined />, prefer: ['casekit_bank', 'casekit_skillpack', 'ctas_analyst'], desc: '资金流水的大额、频繁、整进整出、关联交易分析',
+  { key: 'bank', name: '银行流水分析', cat: '数据表格', icon: <BankOutlined />, prefer: ['casekit_skillpack', 'ctas_data_assistant', 'ctas_analyst'], desc: '资金流水的大额、频繁、整进整出、关联交易分析',
     placeholder: '粘贴流水摘要或说明分析重点……', link: { path: '/bank', label: '银行流水专页', mod: 'bank' },
     build: (t) => `请分析下面的资金流水，找出大额交易、频繁往来、整进整出、与特定关系人的往来，列出需要进一步核查的交易。不要编造流水里没有的交易。\n\n${t}` },
 
@@ -157,32 +163,32 @@ export const AGENTS: PlazaAgent[] = [
     build: (t) => `请根据下面的初核情况起草处置建议：反映的问题、核查查明的事实（逐项，写明证据）、被核查人态度、处置意见及依据。定性和处分意见只作建议。${NO_FAKE}\n\n${t}` },
 
   // ---------------- 学习宣教 ----------------
-  { key: 'lesson', name: '廉政党课稿', cat: '学习宣教', icon: <TrophyOutlined />, prefer: W, desc: '围绕主题生成廉政党课讲稿，结合法规和案例',
+  { key: 'lesson', name: '廉政党课稿', cat: '学习宣教', icon: <TrophyOutlined />, prefer: E, desc: '围绕主题生成廉政党课讲稿，结合法规和案例',
     placeholder: '党课主题、对象、时长、想用的案例……',
     build: (t) => `请撰写一篇廉政党课讲稿：主题鲜明，结合党纪法规条文和典型案例（案例用材料里的，没有的写【待补充案例】），有针对性和感染力。\n\n${t}` },
-  { key: 'warning', name: '警示教育材料', cat: '学习宣教', icon: <ExperimentOutlined />, prefer: W, desc: '典型案例剖析：基本案情、违纪违法事实、原因分析、警示启示',
+  { key: 'warning', name: '警示教育材料', cat: '学习宣教', icon: <ExperimentOutlined />, prefer: E, desc: '典型案例剖析：基本案情、违纪违法事实、原因分析、警示启示',
     placeholder: '粘贴案例材料……',
     build: (t) => `请把下面的案例写成警示教育材料：基本情况、主要违纪违法事实、蜕变原因剖析、警示与启示。人名按「某某」处理。${NO_FAKE}\n\n${t}` },
   { key: 'quiz', name: '党规知识测验', cat: '学习宣教', icon: <QuestionCircleOutlined />, prefer: L, desc: '按法规出单选、多选、判断题，附答案和条款出处',
     option: { label: '题量', values: ['10 题', '20 题', '5 题'] }, placeholder: '写出法规名称或粘贴条文……',
     build: (t, o) => `请依据下面的法规出 ${o || '10 题'} 测验题（单选、多选、判断搭配），每题附正确答案和条款出处。只依据给出的条文或你确定现行有效的条款。\n\n${t}` },
-  { key: 'policy', name: '政策解读', cat: '学习宣教', icon: <GlobalOutlined />, prefer: D, desc: '新政策、新规定的通俗解读：变化点、对工作的影响',
+  { key: 'policy', name: '政策解读', cat: '学习宣教', icon: <GlobalOutlined />, prefer: E, desc: '新政策、新规定的通俗解读：变化点、对工作的影响',
     placeholder: '粘贴政策文件……',
     build: (t) => `请解读下面的政策文件：出台背景、主要内容、与以往相比的变化、对纪检监察工作的影响和落实建议。只依据原文。\n\n${t}` },
 
   // ---------------- 效率工具 ----------------
-  { key: 'prompt', name: 'AI 提示词优化', cat: '效率工具', icon: <RocketOutlined />, prefer: D, desc: '把一句话需求改写成结构清晰、效果更好的提示词',
+  { key: 'prompt', name: 'AI 提示词优化', cat: '效率工具', icon: <RocketOutlined />, prefer: O, desc: '把一句话需求改写成结构清晰、效果更好的提示词',
     placeholder: '例如：帮我写个总结……',
     build: (t) => `请把下面的需求改写成一个高质量的大模型提示词：角色、任务、背景材料、输出格式、约束（不编造、标注出处等），并说明你为什么这样写。\n\n需求：${t}` },
-  { key: 'tool_dev', name: '小工具开发', cat: '效率工具', icon: <CodeOutlined />, prefer: ['ctas_data_assistant', 'ctas_analyst', 'ctas_doc_assistant'], desc: '描述想要的小工具，生成可直接运行的单文件网页或 Python 脚本',
+  { key: 'tool_dev', name: '小工具开发', cat: '效率工具', icon: <CodeOutlined />, prefer: O, desc: '描述想要的小工具，生成可直接运行的单文件网页或 Python 脚本',
     option: { label: '形式', values: ['单文件网页（HTML）', 'Python 脚本', 'Excel VBA 宏', 'WPS JS 宏'] }, placeholder: '例如：批量把一个文件夹里的 Word 转成 PDF；身份证号批量校验……',
-    build: (t, o) => `请开发一个小工具，形式：${o || '单文件网页（HTML）'}。要求：离线可用、不连接外网、不上传数据，代码完整可直接运行；完整代码放在回答里的一个代码块中（网页写成单个 HTML 文件，样式和脚本内联），代码块后附使用说明。\n\n需求：${t}` },
-  { key: 'regex', name: '批量文本处理', cat: '效率工具', icon: <EditOutlined />, prefer: D, desc: '批量替换、格式统一、提取手机号身份证号、去空行等',
+    build: (t, o) => `请开发一个小工具，形式：${o || '单文件网页（HTML）'}。要求：离线可用、不连接外网、不上传数据，代码完整可直接运行；完整代码放在回答里的一个代码块中（网页写成单个 HTML 文件，样式和脚本内联），代码力求精简（不超过 300 行），网页里不要使用 <code> 标签；代码块后附使用说明。\n\n需求：${t}` },
+  { key: 'regex', name: '批量文本处理', cat: '效率工具', icon: <EditOutlined />, prefer: O, desc: '批量替换、格式统一、提取手机号身份证号、去空行等',
     option: { label: '操作', values: ['统一日期和数字写法', '提取所有人名和单位', '去掉多余空格空行', '全角半角统一'] }, placeholder: '粘贴需要处理的文字……',
     build: (t, o) => `请对下面的文字做「${o || '统一日期和数字写法'}」，${ONLY_TEXT}\n\n${t}` },
-  { key: 'todo', name: '日程与待办整理', cat: '效率工具', icon: <ScheduleOutlined />, prefer: D, desc: '把零散的事项整理成按优先级、时间排列的待办清单',
+  { key: 'todo', name: '日程与待办整理', cat: '效率工具', icon: <ScheduleOutlined />, prefer: O, desc: '把零散的事项整理成按优先级、时间排列的待办清单',
     placeholder: '把这周要办的事一股脑写下来……',
-    build: (t) => `请把下面的事项整理成待办清单：按紧急重要程度分组，每项写明截止时间（没有的标【待定】）和下一步动作，用 Markdown 复选框格式。\n\n${t}` },
+    build: (t) => `今天是${today()}。请把下面的事项整理成待办清单：按紧急重要程度分组，每项写明截止日期（「周五」「月底」等按今天换算成具体日期，没有的标【待定】）和下一步动作，用 Markdown 复选框格式。\n\n${t}` },
   { key: 'ocr', name: '图片文字识别', cat: '效率工具', icon: <ScanOutlined />, prefer: ['ctas_ocr_assistant', 'ctas_doc_assistant'], desc: '导入图片或扫描件识别文字，再整理成规范文本',
     placeholder: '导入图片（会先在本机识别文字）……', link: { path: '/ocr', label: '图文识别专页', mod: 'ocr' },
     build: (t) => `下面是图片识别出的文字，可能有识别错误和断行。请整理成通顺规范的文本，明显的识别错误直接改正，不确定的用【？】标出。\n\n${t}` },
@@ -195,7 +201,7 @@ export const CATS = ['常用', '全部', '公文写作', '文档处理', '数据
 export const CAT_COLOR: Record<string, string> = {
   公文写作: '#1d4ed8', 文档处理: '#0f766e', 数据表格: '#15803d', 纪检业务: '#b91c1c', 学习宣教: '#a16207', 效率工具: '#7c3aed',
 }
-export const FALLBACK = ['ctas_doc_assistant', 'ctas_writer', 'ctas_analyst']
+export const FALLBACK = ['ctas_office', 'ctas_doc_assistant', 'ctas_writer', 'ctas_analyst']
 // 带执行环境的智能体（数据分析、文档助手等）会把成果写成 Nexent 工作区文件、只回一个 s3:// 链接，平台取不到：要求结果写在回答里
 export const INLINE = '\n\n（请把完整结果直接写在回答正文里，不要只生成文件或只给出文件链接。）'
 
@@ -450,15 +456,15 @@ export function Revise({ original, revised }: { original: string; revised: strin
 }
 
 
-/** 选执行的智能体：先按技能指定的专用智能体，再按名称片段匹配运维另装的，最后用通用智能体 */
+/** 选执行的智能体：先找运维另装的专门智能体（按名称片段），再按技能指定的顺序，最后用通用智能体 */
 export function resolveAgent(avail: NexentAgent[], a: PlazaAgent | null): { name: string; label: string; exact: boolean } {
   const label = (n: string) => avail.find((x) => x.name === n)?.display_name || n
   if (a) {
-    for (const n of a.prefer) if (avail.some((x) => x.name === n)) return { name: n, label: label(n), exact: true }
     for (const k of a.match || []) {
       const f = avail.find((x) => `${x.name} ${x.display_name}`.toLowerCase().includes(k))
       if (f) return { name: f.name, label: f.display_name || f.name, exact: true }
     }
+    for (const n of a.prefer) if (avail.some((x) => x.name === n)) return { name: n, label: label(n), exact: true }
   }
   const fb = FALLBACK.find((n) => avail.some((x) => x.name === n)) || avail[0]?.name || ''
   return { name: fb, label: label(fb), exact: !a }

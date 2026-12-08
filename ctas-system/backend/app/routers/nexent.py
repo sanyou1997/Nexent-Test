@@ -743,6 +743,13 @@ async def _relay(cfg: dict, payload: dict, state: dict, user_id: int, username: 
                     yield (raw + "\n\n").encode("utf-8")
             if buf.strip():
                 yield (buf + "\n\n").encode("utf-8")
+            # 偶发：回答被当作思考过程流出、结束时 final_answer 为空，但 Nexent 会话记录里有完整回答——补发一次整段答案
+            if not state["answer"].strip() and not state.get("error") and state.get("cid"):
+                text = await asyncio.to_thread(nx.history_answer, cfg, state["cid"])
+                if text:
+                    state["answer"] = text
+                    log.info("nexent 流式回答为空，已从会话记录补发（会话 %s）", state["cid"])
+                    yield _sse({"type": "final_answer", "content": text, "answer_phase": "complete"})
     except Exception as e:  # 连接失败 / 超时 / 被客户端中断
         name = type(e).__name__
         state["error"] = state.get("error") or (
