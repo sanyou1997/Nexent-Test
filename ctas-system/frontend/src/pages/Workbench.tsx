@@ -163,7 +163,7 @@ export default function Workbench() {
                         <MessageOutlined className="cx-conv-icon" />
                         <div className="cx-conv-meta">
                           <div className="cx-conv-title">{c.title}</div>
-                          <div className="cx-conv-sub"><span>{c.agent_display_name}</span><span>{c.updated_at}</span></div>
+                          <div className="cx-conv-sub"><span>{agents.find((a) => a.name === c.agent_name)?.display_name || c.agent_display_name}</span><span>{c.updated_at}</span></div>
                         </div>
                       </div>
                     ))}

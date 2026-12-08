@@ -31,3 +31,4 @@ scripts/scenario_check.json
 
 # scripts/deploy.sh 升级前的数据库备份
 /backups/
+scripts/skills_check_out/

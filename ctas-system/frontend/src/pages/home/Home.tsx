@@ -141,7 +141,7 @@ export default function Home() {
     ac.current = c
     const subs = new Set<string>()
     try {
-      await streamChat({ agent_name: who.name, query, conversation_id: cid }, (e) => {
+      await streamChat({ agent_name: who.name, agent_display_name: who.label, query, conversation_id: cid }, (e) => {
         const inv = (e as any).invocation_id as string | undefined
         if (e.type === 'ctas_conversation') {
           const n = Number(e.content?.conversation_id) || null

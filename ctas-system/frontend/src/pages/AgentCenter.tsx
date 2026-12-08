@@ -158,7 +158,7 @@ export default function AgentCenter({ only, title, subtitle }:
                     <div className="cx-conv-meta">
                       <div className="cx-conv-title">{c.title || '未命名会话'}</div>
                       <div className="cx-conv-sub">
-                        <span>{c.agent_display_name}</span>
+                        <span>{agents.find((a) => a.name === c.agent_name)?.display_name || c.agent_display_name}</span>
                         {c.trial_id ? <Tag color="blue" bordered={false} icon={<FileDoneOutlined />}>案件 #{c.trial_id}</Tag> : null}
                         <span>{c.updated_at}</span>
                       </div>

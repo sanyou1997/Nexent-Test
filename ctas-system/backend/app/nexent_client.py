@@ -309,6 +309,24 @@ def friendly_error(msg: Any) -> str:
 
 # ----------------------------- 同步调用 -----------------------------
 
+def history_answer(cfg: dict, conversation_id: int, tries: int = 3) -> str:
+    """会话记录里最后一条智能体回答。Nexent 偶发把回答当作思考过程流出、结束时的 final_answer 为空，
+    但会话记录里有完整回答：流式与非流式调用都用它兜底（记录可能稍后才落库，短暂重试）。"""
+    for i in range(tries):
+        try:
+            hist = request(cfg, "GET", f"/conversations/{conversation_id}")
+            msgs = [m for m in ((hist.get("data") or {}).get("history") or []) if m.get("role") in ("user", "assistant")]
+            # 只认会话最后一条就是回答的情况：本轮没有回答时，不能拿上一轮的回答顶替
+            last = msgs[-1] if msgs else {}
+            if last.get("role") == "assistant" and isinstance(last.get("content"), str) and last["content"].strip():
+                return last["content"]
+        except Exception:
+            pass
+        if i + 1 < tries:
+            time.sleep(0.6)
+    return ""
+
+
 def request(cfg: dict, method: str, path: str, *, timeout: float = 20.0, **kw) -> Any:
     """调用北向接口（非流式），返回 JSON；失败抛 NexentError。"""
     url = api_root(cfg) + path
@@ -497,13 +515,7 @@ def _run_agent(cfg: dict, agent_name: str, query: str, *, timeout: float, meta: 
     except httpx.HTTPError as e:
         out["error"] = f"无法连接 Nexent：{type(e).__name__}"
     if not answer.strip() and out["conversation_id"] and not out["error"]:
-        try:
-            hist = request(cfg, "GET", f"/conversations/{out['conversation_id']}")
-            msgs = [m for m in ((hist.get("data") or {}).get("history") or []) if m.get("role") == "assistant"]
-            if msgs and isinstance(msgs[-1].get("content"), str):
-                answer = msgs[-1]["content"]
-        except Exception:
-            pass
+        answer = history_answer(cfg, out["conversation_id"])
     out["tokens"] = (tokens[0], tokens[1])
     out["text"] = strip_citations(answer).strip()
     if not out["text"] and not out["error"]:

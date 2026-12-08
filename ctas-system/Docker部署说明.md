@@ -81,7 +81,7 @@ docker exec -w /opt/backend -e PYTHONPATH=/opt/backend -e CTAS_MCP_TOKEN=<令牌
   nexent-config python /tmp/register_ctas_mcp.py --email <邮箱>
 ```
 
-4. **安装 / 更新场景智能体**（ctas_extract、ctas_writer、ctas_law_qa、ctas_analyst；绑定上一步的知识库与 MCP 工具并发布）：
+4. **安装 / 更新场景智能体**（共 11 个：要素抽取、文书起草、党纪法规问答、纪检研判、文书助手、数据分析、办案技能包、材料识别、录音转写，以及服务清风智鉴首页技能的办公助手 ctas_office、宣教写作助手 ctas_edu_writer；绑定上一步的知识库与 MCP 工具并发布）：
 
 ```sh
 docker cp docker/nexent/install_scene_agents.py nexent-config:/tmp/
@@ -90,6 +90,8 @@ docker exec -w /opt/backend -e PYTHONPATH=/opt/backend nexent-config \
 ```
 
    安装后在平台「Nexent 接入 → 场景智能体」逐个点「实测」确认。模型取租户默认 LLM，可在 Nexent 中按智能体单独改。
+
+   只改了智能体清单或提示词（如版本升级新增了智能体）时，不必重跑整个部署，一条命令更新平台租户和全部已开通的部门租户（几十秒）：`sh docker/nexent/update_scene_agents.sh`（加 `--reset` 恢复默认模型与提示词）。
 
 5. **识别服务「跟随 Nexent」**（可选，未配置时按手动配置运行）：Nexent 的识别配置接口只接受网页登录，平台通过一个只读数据库账号读取。由 Nexent 数据库管理员执行一次：
 

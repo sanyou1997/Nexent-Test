@@ -99,7 +99,7 @@ export function AiBox({ agent, prompt, disabled, title = '智能体分析', hint
     ac.current = c
     setText(''); setErr(''); setRun(true)
     try {
-      await streamChat({ agent_name: use, query: q }, (e) => {
+      await streamChat({ agent_name: use, agent_display_name: agents.find((a) => a.name === use)?.display_name, query: q }, (e) => {
         if (e.type === 'final_answer') {
           const t = toText(e.content)
           setText((s) => (e.answer_phase === 'complete' ? (t || s) : s + t))
