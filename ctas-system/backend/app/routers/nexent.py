@@ -197,7 +197,7 @@ def build_trial_context(db: Session, trial_id: int) -> dict:
     title = t.title or (f"{subject}涉嫌违纪案审理" if subject else "审理事项")
     facts = (t.brief or (c.content if c else "") or "").strip()
     lines = [
-        "【案件上下文（由 CTAS 审理辅助系统提供，仅供本次审理辅助使用）】",
+        "【案件上下文（由智慧审理模块提供，仅供本次审理使用）】",
         f"审理事项：{title}",
         f"案号：{c.code if c else '（独立建档）'}；当前状态：{t.status or '—'}",
         f"被审查调查人：{subject or '—'}；单位职务：{t.unit or (c.unit if c else '') or '—'}；"

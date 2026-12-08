@@ -75,7 +75,7 @@ function PermTab({ tick }: { tick: number }) {
     if (enabled && trial.has(m.key) && !d.trial_office) {
       Modal.confirm({
         title: `为${d.name}开通「${m.label}」？`,
-        content: '审理辅助按要求只归案件审理室办理。其他部门开通后只看得到本部门自己的审理数据（通常为空），确认确有需要再开通。',
+        content: '智慧审理按要求只归案件审理室办理。其他部门开通后只看得到本部门自己的审理数据（通常为空），确认确有需要再开通。',
         okText: '仍然开通', cancelText: '取消', onOk: go,
       })
     } else go()
@@ -93,7 +93,7 @@ function PermTab({ tick }: { tick: number }) {
     {
       title: '功能模块', dataIndex: 'label', width: 150, fixed: 'left' as const,
       render: (l: string, r: ModuleDef) => (
-        <Space size={4}>{l}{trial.has(r.key) && <Tooltip title="审理辅助只归案件审理室办理；委领导与平台管理员只读"><Tag color="gold" style={{ marginInlineEnd: 0 }}>审理</Tag></Tooltip>}</Space>
+        <Space size={4}>{l}{trial.has(r.key) && <Tooltip title="智慧审理只归案件审理室办理；委领导与平台管理员只读"><Tag color="gold" style={{ marginInlineEnd: 0 }}>审理</Tag></Tooltip>}</Space>
       ),
     },
     ...depts.map((d) => ({

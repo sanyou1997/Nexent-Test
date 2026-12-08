@@ -1553,7 +1553,7 @@ export default function Trials() {
     <div>
       <div className="cx-page-head" style={{ marginBottom: 16 }}>
         <div>
-          <div className="cx-page-title"><FileDoneOutlined /> 审理台账（CTAS 审理辅助）</div>
+          <div className="cx-page-title"><FileDoneOutlined /> 审理台账（智慧审理）</div>
           <div className="cx-page-sub">点击任一审理事项进入 CTAS 案件工作台：受理 → 阅卷审查 → 定性量纪 → 见面谈话 → 审理报告 → 定稿 → 处分决定 → 执行回证。</div>
         </div>
         <Space wrap>

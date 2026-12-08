@@ -29,7 +29,7 @@ RUN pip install -i "$PIP_INDEX_URL" -r /app/requirements-docker.txt \
 COPY backend/app /app/app
 COPY backend/web /app/web
 COPY backend/data/corpus /app/data/corpus
-COPY backend/ctas_selfcheck.py backend/platform_check.py backend/tenancy_check.py backend/stability_check.py /app/
+COPY backend/ctas_selfcheck.py backend/platform_check.py backend/tenancy_check.py backend/stability_check.py backend/agents_check.py /app/
 COPY docker/entrypoint.sh /app/entrypoint.sh
 RUN sed -i 's/\r$//' /app/entrypoint.sh && chmod +x /app/entrypoint.sh
 

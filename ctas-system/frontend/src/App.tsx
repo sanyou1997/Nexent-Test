@@ -110,7 +110,7 @@ const ROUTES: [string, React.ReactNode][] = [
   ['inspection', <Inspection />],
   // 知识库（法规、理论文章、知识参考、本部门资料）
   ['kb', <KbTool />],
-  // 审理辅助
+  // 智慧审理
   ['trial-dashboard', <TrialDashboard />],
   ['trials', <Trials />],
   ['ctas-materials', <CtasMaterials />],
