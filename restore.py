@@ -44,8 +44,13 @@ def prepare():
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(f, dest)
+    hashes = read(ROOT / "review/本地法规库/snapshot-hashes.json")["files"]
+    missing = [n for n in hashes if not (ROOT / "review/本地法规库" / n).exists()]
+    if missing or not (ROOT / "review/法规快照/articles.json").exists():
+        raise SystemExit("缺少审理用的法规原件（如 review/本地法规库/" + (missing or ["articles.json"])[0] + "）。"
+                         "法规全文不在公开仓库里：先把「法规数据包」解压到仓库根目录，再重新运行。")
     shutil.copytree(ROOT / "review", REVIEW, dirs_exist_ok=True)
-    for name, digest in read(REVIEW / "本地法规库/snapshot-hashes.json")["files"].items():
+    for name, digest in hashes.items():
         if hashlib.sha256((REVIEW / "本地法规库" / name).read_bytes()).hexdigest() != digest:
             raise ValueError("Snapshot hash mismatch: " + name)
     env = SRC / "deploy/env/.env"

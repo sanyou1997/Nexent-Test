@@ -8,3 +8,7 @@ __pycache__/
 *.key
 *.pem
 Nexent-Local-Services-*.zip
+# 法规全文不进公开仓库：单独保存在「法规数据包」里，在仓库根目录解压即回到原位置
+review/本地法规库/入库文档/
+review/本地法规库/articles.json
+review/法规快照/articles.json
