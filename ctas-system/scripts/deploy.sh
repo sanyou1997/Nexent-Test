@@ -1,9 +1,11 @@
 #!/bin/sh
 # 一键部署 / 升级纪检监察业务辅助平台，可重复执行（已完成的步骤自动跳过）。
-# 用法：sh scripts/deploy.sh [Nexent 账号邮箱] [--nexent] [--check] [--keep-memory] [--reset-agents] [--dept-tenants | --shared-tenant]
+# 用法：sh scripts/deploy.sh [Nexent 账号邮箱] [--nexent] [--no-build] [--check] [--keep-memory] [--reset-agents] [--dept-tenants | --shared-tenant]
 #   Nexent 账号邮箱  放业务智能体的 Nexent 账号；首次必须给出，脚本记入 .env（CTAS_NEXENT_EMAIL），以后可省略。
 #                    不需要该账号的密码：接入步骤在 nexent-config 容器内按邮箱调用 Nexent 自身的服务函数。
 #   --nexent         先在 Nexent-Test 根目录运行 restore.py start（Nexent 覆盖文件有更新时用）
+#   --no-build       不构建业务平台镜像，直接用本机已有的 ctas-system 镜像（内网服务器下载不了 Python 依赖时用）；
+#                    适合开通新部门、同步模型配置等不改代码的重跑。更新代码须先导入新镜像
 #   --check          最后运行 scripts/run_checks.sh（全模块功能检查）
 #   --keep-memory    不关闭该账号的智能体记忆（默认关闭，避免智能体把其他案件的内容带进回答）
 #   --reset-agents   场景智能体恢复为租户默认模型和平台自带提示词（默认保留在 Nexent 里选的模型、改过的提示词）
@@ -12,17 +14,18 @@
 #                    各部门在 Nexent 里的会话、附件、调用记录分开存放。服务账号邮箱为 ctas-<部门编码>@<CTAS_DEPT_EMAIL_DOMAIN>
 #                    （默认 ctas.local，只作账号名，不收发邮件）
 #   --shared-tenant  改回全平台共用一个 Nexent 租户
-# 步骤：1 环境检查  2 .env（首次自动生成随机密钥）  3 备份数据库（升级时）  4 构建并启动
+# 步骤：1 环境检查  2 .env（首次自动生成随机密钥）  3 备份数据库（升级时）  4 构建并启动（--no-build 时只启动）
 #       5 接入 Nexent：API Key、智能体记忆、识别服务只读账号、法规知识库、MCP、场景智能体  6 状态
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export MSYS_NO_PATHCONV=1   # Windows Git Bash 下不改写容器内路径；Linux 下无影响。调用的子脚本自行处理，调用时清除
 
-EMAIL=""; CHECK=0; MEMORY=off; NEXENT=0; WARN=0; TMODE=""; RESET=""
+EMAIL=""; CHECK=0; MEMORY=off; NEXENT=0; WARN=0; TMODE=""; RESET=""; BUILD=1
 for a in "$@"; do
   case "$a" in
     --check) CHECK=1 ;;
+    --no-build) BUILD=0 ;;
     --keep-memory) MEMORY=keep ;;
     --reset-agents) RESET=--reset ;;
     --nexent) NEXENT=1 ;;
@@ -118,12 +121,26 @@ else
 fi
 
 # ---------------------------------------------------------------- 4
-step "4/6 构建并启动（首次构建需下载 Python 依赖，约几分钟）"
-docker compose build \
-  || die "镜像构建失败（见上方输出）。下载 Python 依赖慢或失败时，在 .env 加 CTAS_PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple 后重跑"
-if ! docker compose up -d; then
+if [ $BUILD = 1 ]; then
+  # 法规全文不在公开仓库里：构建镜像要先把「法规数据包」解压到 Nexent-Test 根目录
+  for f in backend/app/fixtures/regulations.json backend/app/fixtures/regulations_ccdi.json backend/data/corpus; do
+    [ -e "$f" ] || die "缺少法规数据 $f：法规全文不在公开仓库里，先把「法规数据包」解压到 Nexent-Test 根目录再重跑；不改代码时可加 --no-build 用已有镜像"
+  done
+  step "4/6 构建并启动（首次构建需下载 Python 依赖，约几分钟）"
+  docker compose build \
+    || die "镜像构建失败（见上方输出）。下载 Python 依赖慢或失败时，在 .env 加 CTAS_PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple 后重跑；内网服务器不改代码时加 --no-build 重跑"
+  UPOPT=""
+else
+  step "4/6 启动（--no-build：不构建，用本机已有镜像）"
+  VER="$(envget CTAS_VERSION)"; IMG="ctas-system:${VER:-2.0}"
+  docker image inspect "$IMG" >/dev/null 2>&1 \
+    || die "本机没有镜像 $IMG，不能用 --no-build：先导入该镜像，或在能下载依赖时去掉 --no-build 重跑"
+  echo "使用已有镜像 $IMG"
+  UPOPT="--no-build"
+fi
+if ! docker compose up -d $UPOPT; then
   # 替换容器中途失败时，新建的容器可能停在 Created：先把平台拉起来，避免停服
-  docker compose up -d --no-recreate ctas-db ctas >/dev/null 2>&1 || true
+  docker compose up -d $UPOPT --no-recreate ctas-db ctas >/dev/null 2>&1 || true
   die "启动失败（见上方输出），已尝试恢复平台容器。若提示旧容器无法停止（is zombie / cannot be killed），重启 Docker 后重跑本脚本"
 fi
 wait_healthy ctas
@@ -167,7 +184,7 @@ else
       docker exec -i nexent-postgresql psql -q -v ON_ERROR_STOP=1 -U "$PGU" -d "$PGD" -v pw="$pw" < docker/nexent-readonly-role.sql >/dev/null \
         || die "创建识别服务只读账号失败（见上方输出）"
       envset NEXENT_DB_DSN "postgresql://ctas_reader:$pw@nexent-postgresql:5432/$PGD"
-      docker compose up -d
+      docker compose up -d $UPOPT
       wait_healthy ctas
       echo "[识别服务] 已设为跟随 Nexent「文件解析」配置"
     else

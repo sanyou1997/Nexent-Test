@@ -11,7 +11,7 @@
 与 Nexent 的关系（**平台不做模型路由，大模型能力全部复用 Nexent**）：
 
 - **场景智能体**：平台内所有生成 / 抽取 / 审查类调用按场景交给 Nexent 智能体（要素抽取、文书起草、文书审查、法规问答、会议纪要、研判分析，以及材料识别、录音转写、文书、数据分析四个页面助手）。用哪个模型、挂哪些知识库和工具，在 Nexent 里给智能体配置；开发环境用线上 API，部署到内网后只需在 Nexent 里把智能体的模型换成本地模型，平台无需改动。
-- **知识库**：平台法规库是主本（结构化到条），单向同步为 Nexent 知识库「纪检监察业务平台法规库」，场景智能体检索同一份语料。进入知识库的是 123 部：现行有效 114 部，加带标注的业务指引 5 部（证据指引，不作定性量纪依据）、待核对 2 部（衔接文件，引用前核对原件）、参考资料 2 部（实务整理，不得作为依据）。不完整的 1997 年《刑法》（历史文本）不进。现行有效的 114 部中，19 部是平台精校文本，95 部来自客户法规包（中央纪委国家监委网站党纪法规库全文，2026-12-04 逐部核对为现行有效、建议用途「问答库 + 清风智鉴」；拆到条，意见、决定类按段；平台已有的 16 部保留平台文本不重复导入，核对结果见 `客户问题处理20261204/法规有效性核对表.xlsx`）。123 部的成品文件随代码放在 `knowledge_base/`（核对、手工上传用）；已有的法规库升级时自动补齐缺的法规（各补一次），已有条文和管理员调整过的状态不动。管理员可在「法规库」调整每部的状态；精确条文由 MCP 工具 `get_regulation_article` 从主本取。
+- **知识库**：平台法规库是主本（结构化到条），单向同步为 Nexent 知识库「纪检监察业务平台法规库」，场景智能体检索同一份语料。进入知识库的是 123 部：现行有效 114 部，加带标注的业务指引 5 部（证据指引，不作定性量纪依据）、待核对 2 部（衔接文件，引用前核对原件）、参考资料 2 部（实务整理，不得作为依据）。不完整的 1997 年《刑法》（历史文本）不进。现行有效的 114 部中，19 部是平台精校文本，95 部来自客户法规包（中央纪委国家监委网站党纪法规库全文，2026-12-04 逐部核对为现行有效、建议用途「问答库 + 清风智鉴」；拆到条，意见、决定类按段；平台已有的 16 部保留平台文本不重复导入，核对结果见 `客户问题处理20261204/法规有效性核对表.xlsx`）。法规全文（123 部成品文件、法规夹具与语料）不放在公开仓库里，单独保存在「法规数据包」中（见第二节）；已有的法规库升级时自动补齐缺的法规（各补一次），已有条文和管理员调整过的状态不动。管理员可在「法规库」调整每部的状态；精确条文由 MCP 工具 `get_regulation_article` 从主本取。
   知识库分两层：**公共库**就是上面这份法规库（平台管理员维护，各部门只读，业务指引、参考资料也在这里带标注维护）；**本部门资料库**是各部门在平台「知识与智能 → 本部门资料库」上传的工作资料（制度、指引、典型案例、会议纪要等），只对本部门可见。部门租户模式下，本部门资料只同步进本部门自己的 Nexent 租户「本部门资料库」，场景智能体同时检索公共库和本部门资料库，别的部门的租户里没有这份资料（见第四节）。
 - **业务工具**：`ctas-mcp` 注册为 Nexent 的 MCP 服务，「纪检研判助手」等智能体可直接查案件、跑量纪说理与证据链校验。
 - **识别服务**：OCR、扫描版 PDF、谈话录音复用 Nexent 的 MinerU / Umi-OCR / Paraformer / Qwen3-ASR（只部署 MinerU 也可以：没有 Umi-OCR 时图片自动用 MinerU），默认跟随 Nexent 租户「文件解析」配置。
@@ -32,6 +32,8 @@ Remove-Item -Recurse -Force ..\backend\web; Copy-Item -Recurse dist ..\backend\w
 3. 在 `ctas-system/` 下由 `.env.docker.example` 复制出 `.env`，至少设置 `CTAS_SECRET_KEY`、`CTAS_DB_PASSWORD`、`CTAS_MCP_TOKEN`（均为随机长字符串）。
 
 ## 二、构建与启动
+
+法规全文不在公开仓库里。在本机构建镜像前，先把「法规数据包」（`法规数据包_YYYYMMDD.zip`）解压到 Nexent-Test 根目录，`ctas-system/backend/app/fixtures/regulations*.json`、`ctas-system/backend/data/corpus/`、`ctas-system/knowledge_base/` 和 `review/` 下的法规原件会回到原位置（都已被 `.gitignore` 排除，不会被提交）；缺了它 `deploy.sh` 会提示后退出。用已有镜像（`--no-build`）时不需要。运行 `restore.py` 部署或更新 Nexent 前也要先解压（案件审理用的 9 部法规原件在里面）。
 
 ```powershell
 cd ctas-system
@@ -64,6 +66,8 @@ sh docker/nexent/sync_regulations_kb.sh --all
 ```
 
    平台租户（`.env` 的 `CTAS_NEXENT_EMAIL`，即部署时给的 Nexent 账号）按 Nexent 标准流水线入库，向量只在这里算一次；部门租户模式下再把入库结果直接复制到每个已开通的部门租户（同一向量模型不重算向量；某个租户的向量模型不同时，自动改为按标准流水线给它单独入库）。部门租户里复制来的条文只在该租户删改，不会动平台租户的原件。只同步一个租户：`sh docker/nexent/sync_regulations_kb.sh <邮箱>`。
+
+   **入库进度与速度**：入库时逐部显示进度（第几部、用时、累计条数、预计还需多久）。同时入库的法规数自动调节：从 1 部起步，满载 2 分钟测一次入库速度，比上一档快 15% 以上才加 1 部，否则退回并保持；连续 3 分钟没有新条文入库（向量模型在超时重试）或有法规入库失败时减半，失败的法规排到最后重试一次。上限默认 6 部，内存紧张时调小（`CTAS_KB_BATCH=2`）；连续 10 分钟（`CTAS_KB_WAIT` 秒）没有任何进展才停止等待，没入库完的下次同步补齐。向量模型跑在 CPU 上会很慢：提示「同时入库数已是 1 部」后仍没有进展，在 Nexent 把向量模型的「单次请求切片量」调小（如 1）后重跑。
 
    **定时同步（推荐）**：部署机加一条 crontab。法规库有改动、或平台管理员在页面上点了「同步到全部租户」时，5 分钟内自动执行；都已同步时几秒内结束，上一轮没跑完自动跳过：
 
@@ -123,7 +127,7 @@ Get-Content docker/nexent-readonly-role.sql -Raw | docker exec -i nexent-postgre
 | 共用一个租户（默认） | 全平台一个账号；部门隔离由平台保证，Nexent 里的会话记在同一账号下 | `sh scripts/deploy.sh` |
 | 每个部门一个租户 | 每个部门一个服务账号与租户；同一份智能体定义装进各租户，会话、附件、调用记录按部门分开；平台管理员与系统任务用平台租户 | `sh scripts/deploy.sh --dept-tenants` |
 
-`--dept-tenants` 记入 `.env`（`CTAS_NEXENT_TENANT_MODE=per_dept`），以后重跑部署会自动更新各部门租户：建账号与租户（`docker/nexent/dept_tenant.py`，从平台账号所在租户复制对话 / 向量 / 视觉模型配置）、写入 Key、关闭记忆、复制公共法规库（平台租户入库一次，复制到各部门租户，不重复计算向量）、注册部门级 MCP、安装场景智能体。服务账号邮箱为 `ctas-<部门编码>@<CTAS_DEPT_EMAIL_DOMAIN>`（默认 `ctas.local`，只作账号名）；口令随机生成、不输出，不需要有人登录 Nexent 界面。新增部门后重跑部署即可为其开通。改回共用：`sh scripts/deploy.sh --shared-tenant`。状态见「系统管理 → Nexent 接入 → 部门租户」。
+`--dept-tenants` 记入 `.env`（`CTAS_NEXENT_TENANT_MODE=per_dept`），以后重跑部署会自动更新各部门租户：建账号与租户（`docker/nexent/dept_tenant.py`，从平台账号所在租户复制对话 / 向量 / 视觉模型配置）、写入 Key、关闭记忆、复制公共法规库（平台租户入库一次，复制到各部门租户，不重复计算向量）、注册部门级 MCP、安装场景智能体。服务账号邮箱为 `ctas-<部门编码>@<CTAS_DEPT_EMAIL_DOMAIN>`（默认 `ctas.local`，只作账号名）；口令随机生成、不输出，不需要有人登录 Nexent 界面。新增部门后重跑部署即可为其开通（部门编码须为英文字母，内网服务器加 `--no-build`）。改回共用：`sh scripts/deploy.sh --shared-tenant`。状态见「系统管理 → Nexent 接入 → 部门租户」。
 
 部门租户模式下，某部门的租户未开通时该部门的智能体功能不可用，不会回落到平台租户；切换前创建的会话仍可查看，但不能续聊。
 
@@ -152,7 +156,7 @@ sh docker/nexent/sync_dept_kb.sh --all      # 全部已开通租户的部门
 | 场景智能体的模型 | Nexent 中的线上 API 模型 | 在 Nexent 里把场景智能体的模型改为本地模型（如 910B4 上的 vLLM），平台不改；重跑部署会保留所选模型和在 Nexent 里改过的提示词，并同步到各部门租户（`--reset-agents` 才恢复默认） |
 | 知识库向量模型 | Nexent 租户 Embedding 配置 | 知识库的向量模型在创建时固定，增量同步会因内容未变全部跳过。换模型后：① 在 Nexent 切换租户 Embedding；② 同步到一个**新**知识库 `sync_regulations_kb.sh <邮箱> 纪检监察业务平台法规库v2`；③ `install_scene_agents.py --kb 纪检监察业务平台法规库v2` 改绑场景智能体；④ 确认无误后在 Nexent 删除旧库。部门租户里的「本部门资料库」同理：在 Nexent 删除各部门旧的「本部门资料库」后运行 `sh docker/nexent/sync_dept_kb.sh --all`，会用新向量模型重建并重新绑定 |
 | 识别服务 | 跟随 Nexent | 跟随 Nexent（Nexent 切到本地 OCR / ASR 即生效） |
-| 镜像 | 本机构建 | 联网机器 `docker save ctas-system:2.0 postgres:15-alpine -o ctas.tar`，内网 `docker load -i ctas.tar` 后 `docker compose up -d`（不加 `--build`） |
+| 镜像 | 本机构建 | 联网机器 `docker save ctas-system:2.0 postgres:15-alpine -o ctas.tar`，内网 `docker load -i ctas.tar` 后 `sh scripts/deploy.sh --no-build`（或 `docker compose up -d`，不加 `--build`） |
 
 ## 六、数据与备份
 
@@ -160,7 +164,7 @@ sh docker/nexent/sync_dept_kb.sh --all      # 全部已开通租户的部门
 |---|---|
 | 业务数据库 | Docker 卷 `ctas_ctas-pgdata`（PostgreSQL） |
 | 上传原件、录音（旧版档案附件也在这里，档案数字化已下线、数据保留），Nexent 接入 / 识别服务设置 | Docker 卷 `ctas_ctas-data`（容器内 `/app/data`） |
-| 法规语料、演示夹具 | 镜像内 `/app/data/corpus`、`/app/app/fixtures` |
+| 法规语料、演示夹具 | 镜像内 `/app/data/corpus`、`/app/app/fixtures`（法规部分来自法规数据包，不在公开仓库里） |
 
 备份：
 
@@ -235,7 +239,8 @@ sh ctas-system/scripts/deploy.sh <Nexent 账号邮箱>     # 首次；邮箱记�
 
 - Nexent 覆盖文件有更新时加 `--nexent`，先运行 `restore.py start`；
 - 加 `--check` 跑全模块功能检查；
-- 加 `--keep-memory` 保留智能体记忆。
+- 加 `--keep-memory` 保留智能体记忆；
+- 内网服务器下载不了 Python 依赖时加 `--no-build`：不构建镜像，直接用本机已有的 `ctas-system` 镜像。适合开通新部门、同步模型配置等不改代码的重跑；更新代码须先按第五节导入新镜像。
 
 脚本完成后只剩人工操作：admin 登录改密码、调整部门与账号（第 7 步）、在「Nexent 接入 → 场景智能体」逐个实测。
 
@@ -253,7 +258,7 @@ sh ctas-system/scripts/deploy.sh <Nexent 账号邮箱>     # 首次；邮箱记�
 | Nexent 为 2.8.5（`docker/nexent/*.py` 调用的是 2.8.5 的内部模块） | `docker inspect nexent-config -f '{{.Config.Image}}'` | 其他版本先在测试机跑通第三节脚本 |
 | 网络 `nexent_network` 存在 | `docker network ls` | Nexent 未启动或不是 Docker 部署 |
 | 网络 `nexent_local_ocr` 存在 | 同上 | 这是本地 Umi-OCR / Qwen3-ASR 用的网络，原版 Nexent 没有；没有时先 `docker network create nexent_local_ocr`，否则 compose 启动报错 |
-| 构建镜像能访问 PyPI | — | `.env` 设 `CTAS_PIP_INDEX_URL` 为内网源，或在联网机器 `docker save` 后拷入（第五节） |
+| 构建镜像能访问 PyPI | — | `.env` 设 `CTAS_PIP_INDEX_URL` 为内网源，或在联网机器 `docker save` 后拷入（第五节）；本机已有镜像且不改代码时，部署加 `--no-build` |
 
 前端产物 `backend/web/` 已随代码提交，部署机不需要 Node.js。
 

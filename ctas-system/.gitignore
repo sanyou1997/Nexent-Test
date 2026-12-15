@@ -32,3 +32,11 @@ scripts/scenario_check.json
 # scripts/deploy.sh 升级前的数据库备份
 /backups/
 scripts/skills_check_out/
+
+# 法规全文不进公开仓库：单独保存在「法规数据包」里（见 knowledge_base/README.md）
+/knowledge_base/*.md
+!/knowledge_base/README.md
+/knowledge_base/manifest.json
+/backend/data/corpus/
+/backend/app/fixtures/regulations.json
+/backend/app/fixtures/regulations_ccdi.json

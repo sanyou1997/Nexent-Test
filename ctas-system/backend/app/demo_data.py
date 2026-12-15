@@ -71,6 +71,7 @@ def load_regulations(db: Session, reset: bool = False) -> int:
     data = _load("regulations.json")
     regs, arts = data.get("regulations") or [], data.get("regulation_articles") or []
     if not regs:
+        log.warning("缺少 fixtures/regulations.json（法规全文不在公开仓库里，见「法规数据包」），不载入法规库")
         return 0
     if not reset and db.scalar(select(func.count(M.Regulation.id))):
         have = {t for (t,) in db.query(M.Regulation.title).all()}
@@ -194,6 +195,10 @@ def ensure_ccdi(db: Session) -> int:
     if meta is not None and meta.value == CCDI_VER:
         return 0
     data = _load("regulations_ccdi.json")
+    if not data.get("regulations"):
+        # 不记为已执行：补上数据包重建镜像后还要补入
+        log.warning("缺少 fixtures/regulations_ccdi.json（法规全文不在公开仓库里，见「法规数据包」），本次不补入客户法规包")
+        return 0
     have = [t for (t,) in db.query(M.Regulation.title).all()]
     n = 0
     for r in data.get("regulations") or []:

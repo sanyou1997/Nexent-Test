@@ -9,7 +9,8 @@
 #   sh docker/nexent/sync_regulations_kb.sh <租户账号邮箱> [知识库名称]   只同步一个租户，走标准流水线（逐租户算向量）
 #
 # 平台租户 = 部署时的 Nexent 账号（.env 的 CTAS_NEXENT_EMAIL，也可用同名环境变量指定）。
-# 分批入库，内存紧张时可减小每批文件数：CTAS_KB_BATCH=2 sh docker/nexent/sync_regulations_kb.sh --all
+# 入库时实时显示进度。同时入库的法规数从 1 部起步、按入库速度自动增减，上限默认 6（内存紧张时调小：
+#   CTAS_KB_BATCH=2 sh docker/nexent/sync_regulations_kb.sh --all）；连续 CTAS_KB_WAIT 秒（默认 600）没有新条文入库就停止等待
 # 定时同步（Linux crontab，每 5 分钟；法规库有改动或管理员在页面上请求同步时才真正执行；上一轮没跑完会自动跳过）：
 #   */5 * * * * cd /opt/ctas-system && sh docker/nexent/sync_regulations_kb.sh --all --if-needed >> /var/log/ctas_kb.log 2>&1
 # 单租户模式首次创建知识库后，再执行 install_scene_agents.py --kb <知识库名称> 把它绑定给场景智能体。
@@ -75,10 +76,18 @@ if [ -n "$COPY" ]; then
 else
   echo "[3/4] 入库（Nexent 标准流水线：MinIO + data-process，按标题切块）..."
 fi
-ERRF="$(mktemp)"
-RESULT="$($X docker exec -w /opt/backend -e PYTHONPATH=/opt/backend nexent-config \
-  python /tmp/sync_regulations_kb.py --email "$EMAIL" --kb "$KB" --dir /tmp/ctas_kb --copy-to "$COPY" \
-    --batch "${CTAS_KB_BATCH:-6}" --wait "${CTAS_KB_WAIT:-600}" 2>"$ERRF" | tail -1)" || true
+ERRF="$(mktemp)"; OUTF="$(mktemp)"
+# 进度行（@progress 开头）实时显示；其余输出只取最后一行结果
+$X docker exec -w /opt/backend -e PYTHONPATH=/opt/backend nexent-config \
+  python -u /tmp/sync_regulations_kb.py --email "$EMAIL" --kb "$KB" --dir /tmp/ctas_kb --copy-to "$COPY" \
+    --batch "${CTAS_KB_BATCH:-6}" --wait "${CTAS_KB_WAIT:-600}" 2>"$ERRF" \
+  | while IFS= read -r line; do
+      case "$line" in
+        '@progress '*) printf '%s\n' "${line#@progress }" ;;
+        *) printf '%s\n' "$line" >>"$OUTF" ;;
+      esac
+    done || true
+RESULT="$(tail -n 1 "$OUTF")"; rm -f "$OUTF"
 case "$RESULT" in
   '{"tenant"'*) rm -f "$ERRF" ;;
   *) echo "法规知识库同步失败：$(grep -E "同步中止|Error" "$ERRF" | tail -1)" >&2; rm -f "$ERRF"; exit 3 ;;

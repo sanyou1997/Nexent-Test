@@ -64,10 +64,18 @@ for ROW in $ROWS; do
     FAILED=1
     continue
   fi
-  ERRF="$(mktemp)"
-  RESULT="$($X docker exec -w /opt/backend -e PYTHONPATH=/opt/backend nexent-config \
-    python /tmp/sync_regulations_kb.py --email "$EMAIL" --kb "$KB" --dir "/tmp/$D" \
-      --batch "${CTAS_KB_BATCH:-6}" --wait "${CTAS_KB_WAIT:-600}" 2>"$ERRF" | tail -1)" || true
+  ERRF="$(mktemp)"; OUTF="$(mktemp)"
+  # 进度行（@progress 开头）实时显示；其余输出只取最后一行结果
+  $X docker exec -w /opt/backend -e PYTHONPATH=/opt/backend nexent-config \
+    python -u /tmp/sync_regulations_kb.py --email "$EMAIL" --kb "$KB" --dir "/tmp/$D" \
+      --batch "${CTAS_KB_BATCH:-6}" --wait "${CTAS_KB_WAIT:-600}" 2>"$ERRF" \
+    | while IFS= read -r line; do
+        case "$line" in
+          '@progress '*) printf '[%s]%s\n' "$CODE" "${line#@progress }" ;;
+          *) printf '%s\n' "$line" >>"$OUTF" ;;
+        esac
+      done || true
+  RESULT="$(tail -n 1 "$OUTF")"; rm -f "$OUTF"
   case "$RESULT" in
     '{"tenant"'*)
       printf '%s\n' "$RESULT" | $X docker exec -i -w /app "$CTAS" python -m app.dept_kb record "$DID" "/tmp/$D/manifest.json" >/dev/null

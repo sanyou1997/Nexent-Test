@@ -1,5 +1,6 @@
 #!/bin/sh
-# 把当前法规库导出成知识库成品（knowledge_base/*.md + manifest.json），随代码提交。
+# 把当前法规库导出成知识库成品（knowledge_base/*.md + manifest.json）。
+# 法规全文不进公开仓库（.gitignore），导出结果只留在本机，需要时放进「法规数据包」。
 # 平台法规库是主本，正常部署由 docker/nexent/sync_regulations_kb.sh 直接同步，用不到这些文件；
 # 它们用于核对知识库内容，以及脚本不能用时在 Nexent 界面手工上传。
 # 用法：sh scripts/export_kb.sh   （ctas 容器须在运行）
